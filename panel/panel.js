@@ -44,7 +44,7 @@ Keys: j / k the next or previous paper, s save it, o open its arXiv page, Enter 
     if (!r.ok) throw new Error(j.error || `${r.status}`);
     return j;
   }
-  function el(...a) { return window.agKit.el(...a); }   // the panels' kit (app_kit/js/kit.js)
+  function el(...a) { return window.agKit.el(...a); }   // the panels' kit (application_layer/app_kit/js/kit.js)
   const dateOf = (day) => { const [y, m, d] = day.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)); };
   const dayShort = (day) => dateOf(day).toLocaleDateString(undefined, { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
   const dayLong = (day) => dateOf(day).toLocaleDateString(undefined, { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });

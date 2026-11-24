@@ -57,7 +57,7 @@ import time
 from datetime import date, timedelta
 from typing import Callable, List, Optional
 
-from app_kit import App, AppError, Caller, Instance, Response, ToolResult
+from application_layer.app_kit import App, AppError, Caller, Instance, Response, ToolResult
 
 from . import feed
 from . import interests as it
