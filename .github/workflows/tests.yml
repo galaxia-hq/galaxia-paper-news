@@ -1,5 +1,6 @@
 # Paper news' tests, against Galaxia checked out from its repository (Galaxia's application_layer/testing/README.md):
-# its Python tests (tests/, unittest), its backend checked against the protocol (galaxia_app's conformance), and
+# its Python tests (tests/, unittest), its backend checked against the protocol (galaxia_app's conformance), its panel
+# linted (application_layer.testing.lint_panels), and
 # its browser tests in Chromium, Firefox and WebKit on a dashboard of Galaxia's test home with this app installed
 # (playwright.config.ts).
 #
@@ -80,6 +81,8 @@ jobs:
         run: python -m unittest discover -s tests
       - name: Its backend checked against the protocol
         run: python -m galaxia_app.conformance --app . -- python -m galaxia_paper_news.backend
+      - name: Its panel linted (Galaxia's panel lint)
+        run: python -m application_layer.testing.lint_panels
       - name: Its browser tests
         env:
           GALAXIA_PYTHON: python

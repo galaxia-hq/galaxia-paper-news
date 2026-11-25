@@ -8,7 +8,6 @@ import time
 import unittest
 import unittest.mock
 
-from application_layer.dashboard import app_schedules
 from application_layer.testing import NOW, Dashboard, HomeBase, until
 from galaxia_app.app import CLOCK_ENV
 
@@ -55,8 +54,7 @@ class DashboardTest(HomeBase):
         self.assertIn("2610.00102 [cs.AI] Agents That Plan & Query", listed["content"][0]["text"])
         # Friday's comes out: the dashboard's schedule runs the app's "listing" in its process, no panel open
         self.serve(FRIDAY)
-        state = os.path.join(self.tmp.name, "schedules.json")
-        s = app_schedules.Schedules(self.d.host, path=state, clock=lambda: NOW, threads=False, gatherers=lambda: ["g"])
+        s = self.d.schedules()                                    # its schedules, as the dashboard runs them
         s.tick(NOW)                                               # first seen: from its next time on
         friday = ny(2026, 10, 2, 0, 20)                           # 00:20 in New York, Friday's listing out
         self.assertIn("paper_news/listing", s.tick(friday))

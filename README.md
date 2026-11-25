@@ -42,6 +42,7 @@ With the venv active (Galaxia's `application_layer/testing/README.md` says how e
 ```sh
 python -m unittest discover -s tests                                                # its Python tests
 python -m galaxia_app.conformance --app . -- python -m galaxia_paper_news.backend   # its backend against the protocol
+python -m application_layer.testing.lint_panels                                     # its panel, linted
 corepack pnpm e2e                                                                   # its browser tests: Chromium, Firefox, WebKit
 ```
 
