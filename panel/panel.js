@@ -11,16 +11,11 @@ not in a browser outside it (`openPage`).
 
 Keys: j / k the next or previous paper, s save it, o open its arXiv page, Enter its abstract in full, / the find box.
 
-It reaches the dashboard through the panel kit (`galaxia`: Galaxia.connect()), and its backend's routes on its own
-origin (`api`). */
+It reaches the dashboard through the panel kit (`galaxia`: Galaxia.connect()), and its backend's routes with
+galaxia.request (`get`, `post`). */
 (async function () {
   "use strict";
   const galaxia = await Galaxia.connect();
-  /** Its backend's route `path` (a query of its own after "?", if any), on the panel's origin, its instance named. */
-  const api = (path, init) => {
-    const q = new URLSearchParams({ gatherer: galaxia.instance.group, instance: galaxia.instance.id });
-    return fetch(`/api/${path}${path.includes("?") ? "&" : "?"}${q}`, init);
-  };
   const $ = (id) => document.getElementById(id);
   const PAGE = 150;                                         // papers drawn at a time
   const SVG = {
@@ -40,18 +35,9 @@ origin (`api`). */
     get(k, d) { try { const v = localStorage.getItem(`paper_news:${galaxia.instance.id}:${k}`); return v === null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem(`paper_news:${galaxia.instance.id}:${k}`, JSON.stringify(v)); } catch { /* storage off: kept for now only */ } },
   };
-  async function get(path) {
-    const r = await api(path);
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || `${r.status}`);
-    return j;
-  }
-  async function post(path, body) {
-    const r = await api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || `${r.status}`);
-    return j;
-  }
+  // its backend's routes (backend.py): `path` with a query of its own after "?", if any; a refusal, an Error saying why
+  const get = (path) => galaxia.request(path);
+  const post = (path, body) => galaxia.request(path, body || {});
   function el(...a) { return window.agKit.el(...a); }   // the panels' kit (application_layer/app_kit/js/kit.js)
   const dateOf = (day) => { const [y, m, d] = day.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)); };
   const dayShort = (day) => dateOf(day).toLocaleDateString(undefined, { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });

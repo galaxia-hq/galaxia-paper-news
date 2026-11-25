@@ -1,0 +1,16 @@
+# Paper news as a Python package: its modules are galaxia_paper_news.*, its manifest's command names them (`python -m
+# galaxia_paper_news.backend`), and its tests import them by that name -- from this folder, or anywhere once `pip
+# install -e .` has installed it. galaxia_app is not a dependency here: Galaxia gives an app its own copy.
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "galaxia-paper-news"
+version = "1"
+description = "new arXiv papers each weekday, with picks for your research: a Galaxia app"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.setuptools]
+packages = ["galaxia_paper_news"]

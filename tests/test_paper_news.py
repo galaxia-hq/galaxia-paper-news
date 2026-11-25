@@ -4,21 +4,19 @@ against galaxia_app's fake Galaxia (Host, below). arXiv is the test's: its feed 
 shapes."""
 import json
 import os
-import sys
 import tempfile
 import unittest
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if FOLDER not in sys.path:
-    sys.path.insert(0, FOLDER)                     # its modules by name, as galaxia_app.run imports them
+from galaxia_app import Busy, Caller, Instance, Refused, ToolResult
+from galaxia_app.manifest import load
+from galaxia_app.testing import FakeGalaxia
 
-import feed  # noqa: E402
-from backend import ASKS_MAX, ASKS_TAKEN, ERROR_RETRY, STALE, WAIT_RETRY, PaperNewsApp  # noqa: E402
-from galaxia_app import Caller, Instance, Refused, ToolResult  # noqa: E402
-from galaxia_app.manifest import load  # noqa: E402
-from galaxia_app.testing import FakeGalaxia  # noqa: E402
+from galaxia_paper_news import feed
+from galaxia_paper_news.backend import ASKS_MAX, ASKS_TAKEN, ERROR_RETRY, STALE, WAIT_RETRY, PaperNews, setup
+
+FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # its app.toml: what it may call
 
 NY = ZoneInfo("America/New_York")
 
@@ -134,27 +132,32 @@ def catchup_url(cat, day):
 
 
 class Host:
-    """The dashboard the backend runs against: galaxia_app's FakeGalaxia, its calls checked against app.toml, with two
-    instances open (in groups g1 and g2) and what the backend did read as the tests read it -- `notices`, `told`, `sent`
-    (to its agents, a started one's first message too), `started` (instance, name, first message), `agents` (by
-    instance, the channels attached: set to move them) -- and `busy`, an agent's terminal that can't take a message
-    now (agents.send refused)."""
+    """The dashboard the backend runs against: galaxia_app's FakeGalaxia, given its setup(galaxia) with the test's arXiv
+    and clock, its calls checked against app.toml, with two instances open (in groups g1 and g2) and what the backend
+    did read as the tests read it -- `news` (what setup made), `notices`, `told`, `sent` (to its agents, a started
+    one's first message too), `started` (instance, name, first message), `agents` (by instance, the channels attached:
+    set to move them) -- and `busy`, an agent's terminal that can't take a message now (agents.send refused Busy), or
+    `refuse`, why every message to an agent is refused (the agent gone, say)."""
 
-    def __init__(self, app, folder):
-        self.fake = FakeGalaxia(app, folder=FOLDER, data=folder)
+    def __init__(self, folder, **given):
+        made = []
+        self.fake = FakeGalaxia(lambda galaxia: made.append(setup(galaxia, **given)), folder=FOLDER, data=folder)
+        self.news: PaperNews = made[0]
         d = self.fake.dashboard
         self.open = []
         for iid, group in (("a" * 16, "g1"), ("b" * 16, "g2")):     # open already: no `open` handler run
             inst = Instance(id=iid, app="paper_news", gatherer=group, title="Paper news")
             d.instances[iid], d.attached[iid] = inst, []
             self.open.append(inst)
-        self.started, self.busy, self._sent = [], False, []
+        self.started, self.busy, self.refuse, self._sent = [], False, "", []
         d._agents_send = self._send
         d._agents_start = self._start
 
     def _send(self, inst, args, _):
         if self.busy:
-            raise Refused("its terminal can't take a message now")
+            raise Busy("its terminal can't take a message now")
+        if self.refuse:
+            raise Refused(self.refuse)
         assert args["channel"] in self.fake.dashboard.attached.get(inst.id, []), args["channel"]
         self._sent.append((str(args["channel"]), str(args["text"])))
         return {"channel": args["channel"]}
@@ -254,12 +257,13 @@ class AppBase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.now = ny(2026, 11, 10, 0, 16)
         self.arxiv = Arxiv({})
-        self.app = PaperNewsApp(fetch=self.arxiv, clock=lambda: self.now, pause=0)
-        self.host = Host(self.app, tmp.name)
+        self.host = Host(tmp.name, fetch=self.arxiv, clock=lambda: self.now, pause=0)
         self.addCleanup(self.host.fake.close)
+        self.news = self.host.news
+        self.addCleanup(self.news.stop)                    # (its program's end, after galaxia.run())
 
     def days(self):
-        return {d["day"]: d["status"] for d in self.app.store.days()}
+        return {d["day"]: d["status"] for d in self.news.store.days()}
 
     def call(self, tool, **args):
         return self.host.call(self.host.open[0], tool, args, Caller(channel="c1")).content[0]["text"]
@@ -273,10 +277,10 @@ class RunTest(AppBase):
     def test_first_run_before_the_day_is_out_shows_the_day_before_and_waits(self):
         self.arxiv.pages.update({RSS_URL: EMPTY_TUESDAY, catchup_url("cs.AI", "2026-11-09"): MONDAY_AI,
                                  catchup_url("cs.DB", "2026-11-09"): MONDAY_DB})
-        self.assertEqual(self.app.scheduled("listing", self.now), WAIT_RETRY)
+        self.assertEqual(self.news.scheduled("listing", self.now), WAIT_RETRY)
         self.assertEqual(self.days(), {"2026-11-09": "got"})
-        self.assertEqual(self.app.status["waiting"], "2026-11-10")
-        self.assertEqual([p["id"] for p in self.app.store.papers("2026-11-09")],
+        self.assertEqual(self.news.status["waiting"], "2026-11-10")
+        self.assertEqual([p["id"] for p in self.news.store.papers("2026-11-09")],
                          ["2611.09001", "2611.09002", "2610.00009"])
         self.assertEqual([n["instance"] for n in self.host.notices], ["a" * 16, "b" * 16])   # every instance told
         n = self.host.notices[0]
@@ -288,18 +292,18 @@ class RunTest(AppBase):
         # the day comes out: kept from the feed, told, done
         self.arxiv.pages[RSS_URL] = TUESDAY
         self.now = ny(2026, 11, 10, 0, 50)
-        self.assertIsNone(self.app.scheduled("listing", self.now))
+        self.assertIsNone(self.news.scheduled("listing", self.now))
         self.assertEqual(self.days(), {"2026-11-09": "got", "2026-11-10": "got"})
-        self.assertIsNone(self.app.status["waiting"])
+        self.assertIsNone(self.news.status["waiting"])
         self.assertEqual(self.host.notices[-1]["title"], "3 new papers · Tue, Nov 10")
         self.assertTrue(self.host.notices[-1]["text"].startswith("cs.AI 1 · cs.DB 2 · set up your interests"))
         asked = len(self.arxiv.asked)
-        self.assertIsNone(self.app.scheduled("listing", self.now))          # again: nothing new, nothing told
+        self.assertIsNone(self.news.scheduled("listing", self.now))          # again: nothing new, nothing told
         self.assertEqual(len(self.host.notices), 4)
         self.assertEqual(len(self.arxiv.asked), asked + 1)                  # the feed alone
 
     def test_days_missed_are_caught_up_and_a_day_with_nothing_is_kept_so(self):
-        self.app.store.put_day("2026-11-05", [], "rss", ["cs.AI", "cs.DB"])        # the app's first day
+        self.news.store.put_day("2026-11-05", [], "rss", ["cs.AI", "cs.DB"])        # the app's first day
         thursday = rss("Thu, 12 Nov 2026 00:00:00 -0500", item("2611.12001", "Thursday Paper"))
         self.arxiv.pages.update({RSS_URL: thursday,
                                  catchup_url("cs.AI", "2026-11-06"): catchup_page("cs.AI", "Fri"),   # nothing that day
@@ -307,78 +311,78 @@ class RunTest(AppBase):
                                  catchup_url("cs.AI", "2026-11-09"): MONDAY_AI, catchup_url("cs.DB", "2026-11-09"): MONDAY_DB,
                                  catchup_url("cs.AI", "2026-11-10"): feed.FetchError("arXiv answered 503", later=True)})
         self.now = ny(2026, 11, 12, 7, 0)
-        self.assertIsNone(self.app.scheduled("listing", self.now))
+        self.assertIsNone(self.news.scheduled("listing", self.now))
         self.assertEqual(self.days(), {"2026-11-05": "got", "2026-11-06": "none", "2026-11-09": "got",
                                        "2026-11-10": "missed", "2026-11-11": "missed", "2026-11-12": "got"})
-        self.assertIn("503", self.app.store.day("2026-11-10")["note"])
+        self.assertIn("503", self.news.store.day("2026-11-10")["note"])
         self.assertEqual(self.host.notices[-1]["title"], "1 new paper · Thu, Nov 12")
         self.assertIn("1 earlier day caught up", self.host.notices[-1]["text"])
         # a missed day is tried again on the next run
         self.arxiv.pages[catchup_url("cs.AI", "2026-11-10")] = MONDAY_AI
         self.arxiv.pages[catchup_url("cs.DB", "2026-11-10")] = MONDAY_DB
-        self.app.scheduled("listing", self.now)
+        self.news.scheduled("listing", self.now)
         self.assertEqual(self.days()["2026-11-10"], "got")
 
     def test_no_listing_by_the_next_announcement_is_a_day_without_one(self):
-        self.app.store.put_day("2026-11-09", [], "rss", ["cs.AI", "cs.DB"])
+        self.news.store.put_day("2026-11-09", [], "rss", ["cs.AI", "cs.DB"])
         self.arxiv.pages[RSS_URL] = EMPTY_TUESDAY
         self.now = ny(2026, 11, 10, 19, 0)
-        self.assertEqual(self.app.scheduled("listing", self.now), WAIT_RETRY)
+        self.assertEqual(self.news.scheduled("listing", self.now), WAIT_RETRY)
         self.now = ny(2026, 11, 10, 20, 30)
-        self.assertIsNone(self.app.scheduled("listing", self.now))
+        self.assertIsNone(self.news.scheduled("listing", self.now))
         self.assertEqual(self.days()["2026-11-10"], "none")
 
     def test_arxiv_unreachable_tries_again(self):
         self.arxiv.pages[RSS_URL] = feed.FetchError("arXiv answered 429 Too Many Requests", later=True)
-        self.assertEqual(self.app.scheduled("listing", self.now), ERROR_RETRY)
-        self.assertIn("429", self.app.status["error"])
+        self.assertEqual(self.news.scheduled("listing", self.now), ERROR_RETRY)
+        self.assertIn("429", self.news.status["error"])
         self.arxiv.pages[RSS_URL] = feed.FetchError("arXiv answered 404", later=False)
-        self.assertIsNone(self.app.scheduled("listing", self.now))
+        self.assertIsNone(self.news.scheduled("listing", self.now))
 
     def test_a_run_of_its_own_waiting_for_the_day_is_tried_again_until_it_is_done(self):
         waits = []
-        self.app._wait_again = waits.append
+        self.news._wait_again = waits.append
         self.arxiv.pages.update({RSS_URL: EMPTY_TUESDAY, catchup_url("cs.AI", "2026-11-09"): MONDAY_AI,
                                  catchup_url("cs.DB", "2026-11-09"): MONDAY_DB})
-        self.app._fetch_until_done()                     # the first open's, or Fetch now's
+        self.news._fetch_until_done()                     # the first open's, or Fetch now's
         self.assertEqual(waits, [WAIT_RETRY])
         self.arxiv.pages[RSS_URL] = TUESDAY
-        self.app._fetch_until_done()
+        self.news._fetch_until_done()
         self.assertEqual(waits, [WAIT_RETRY, None])
-        self.app.scheduled("listing", self.now)          # the schedule's own run: it tries again itself
+        self.news.scheduled("listing", self.now)          # the schedule's own run: it tries again itself
         self.assertEqual(waits, [WAIT_RETRY, None, None])
 
     def test_the_panel_opening_looks_for_a_day_missing_unless_looked_for_lately(self):
         started = []
-        self.app.fetch_later = lambda force=False: started.append(force) or True
+        self.news.fetch_later = lambda force=False: started.append(force) or True
         self.request("GET", "state")
         self.assertEqual(started, [False])                    # Tuesday's not kept, never looked for
-        self.app.status["checked"] = self.now - 60
+        self.news.status["checked"] = self.now - 60
         self.request("GET", "state")
         self.assertEqual(started, [False])                    # looked for a minute ago
-        self.app.status["checked"] = self.now - 3600
+        self.news.status["checked"] = self.now - 3600
         self.request("GET", "state")
         self.assertEqual(started, [False, False])
-        self.app.store.put_day("2026-11-10", [], "rss", ["cs.AI", "cs.DB"])
+        self.news.store.put_day("2026-11-10", [], "rss", ["cs.AI", "cs.DB"])
         self.request("GET", "state")
         self.assertEqual(started, [False, False])             # kept: nothing to look for
 
     def test_notifications_on_this_computer_too_when_asked(self):
-        self.app.store.set(notify_system=True)
-        self.app.store.put_day("2026-11-09", [], "rss", ["cs.AI", "cs.DB"])
+        self.news.store.set(notify_system=True)
+        self.news.store.put_day("2026-11-09", [], "rss", ["cs.AI", "cs.DB"])
         self.arxiv.pages[RSS_URL] = TUESDAY
-        self.app.scheduled("listing", self.now)
+        self.news.scheduled("listing", self.now)
         self.assertEqual(self.host.notices[-1]["show"], ("ag", "system"))
 
 
 class UseTest(AppBase):
     def setUp(self):
         super().setUp()
-        self.app.store.put_day("2026-11-10", feed.merged([feed.parse_rss(TUESDAY).papers], ["cs.AI", "cs.DB"]), "rss",
+        self.news.store.put_day("2026-11-10", feed.merged([feed.parse_rss(TUESDAY).papers], ["cs.AI", "cs.DB"]), "rss",
                                ["cs.AI", "cs.DB"])
         ai, _ = feed.parse_catchup(MONDAY_AI.decode())
         db, _ = feed.parse_catchup(MONDAY_DB.decode())
-        self.app.store.put_day("2026-11-09", feed.merged([ai, db], ["cs.AI", "cs.DB"]), "catchup", ["cs.AI", "cs.DB"])
+        self.news.store.put_day("2026-11-09", feed.merged([ai, db], ["cs.AI", "cs.DB"]), "catchup", ["cs.AI", "cs.DB"])
 
     def test_agents_list_a_day(self):
         got = self.call("list")
@@ -442,7 +446,7 @@ class UseTest(AppBase):
 
     def test_settings(self):
         fetched = []
-        self.app.fetch_later = lambda force=False: fetched.append(force) or True
+        self.news.fetch_later = lambda force=False: fetched.append(force) or True
         status, got = self.request("POST", "settings", body={"categories": "cs.CL, stat.ML cs.CL", "replacements": True})
         self.assertEqual(status, 200)
         self.assertEqual(got["settings"], {"categories": ["cs.CL", "stat.ML"], "replacements": True,
@@ -476,7 +480,7 @@ class AgentTest(AppBase):
 
     def setUp(self):
         super().setUp()
-        self.app.store.put_day("2026-11-10", feed.merged([feed.parse_rss(TUESDAY).papers], ["cs.AI", "cs.DB"]), "rss",
+        self.news.store.put_day("2026-11-10", feed.merged([feed.parse_rss(TUESDAY).papers], ["cs.AI", "cs.DB"]), "rss",
                                ["cs.AI", "cs.DB"])
 
     def agent_call(self, tool, **args):
@@ -498,12 +502,12 @@ class AgentTest(AppBase):
         self.assertIn("- Their profile: https://scholar.google.com/citations?user=abc", text)
         self.assertIn("  - 2611.10001", text)
         self.assertIn("paper_news_profile", text)
-        self.assertEqual(self.app.store.get("agent")["channel"], "ch1")
+        self.assertEqual(self.news.store.get("agent")["channel"], "ch1")
         self.assertEqual(self.request("GET", "state")[1]["interests"]["agent"], "ch1")
         # the agent saves it: then it is asked to pick from the latest day, in a message of its own
         said = self.agent_call("profile", **PROFILE).content[0]["text"]
         self.assertIn("Saved the summary", said)
-        self.assertIsNone(self.app.store.get("summarizing"))
+        self.assertIsNone(self.news.store.get("summarizing"))
         self.assertEqual(len(self.host.started), 1)               # the same agent, sent the next
         ch, judge = self.host.sent[-1]
         self.assertEqual(ch, "ch1")
@@ -512,7 +516,7 @@ class AgentTest(AppBase):
         self.assertIn("[2611.10001] Learned Indexes for Joins (cs.DB; cs.LG)", judge)
         self.assertNotIn("An Older Paper", judge)                 # updated ones not asked about
         self.assertIn('day "2026-11-10"', judge)
-        self.assertIsNotNone(self.app.store.judged("2026-11-10")["asked_at"])
+        self.assertIsNotNone(self.news.store.judged("2026-11-10")["asked_at"])
         # it picks: saved, the user notified of them
         got = self.agent_call("relevant", day="2026-11-10", picks=[
             {"id": "2611.10001v1", "score": 3, "why": "A learned index, which they follow."},
@@ -543,7 +547,7 @@ class AgentTest(AppBase):
         self.assertTrue(self.agent_call("relevant", day="2026-11-10", picks=[
             {"id": "2611.10001", "score": 2, "why": " "}]).is_error)
         self.assertTrue(self.agent_call("relevant", day="2026-10-01", picks=[]).is_error)
-        self.assertIsNone(self.app.store.judged("2026-11-10")["done_at"])            # nothing saved
+        self.assertIsNone(self.news.store.judged("2026-11-10")["done_at"])            # nothing saved
         self.assertEqual(self.agent_call("relevant", day="2026-11-10", picks=[]).content[0]["text"],
                          "Saved 0 picks for 2026-11-10.")
         read = self.agent_call("profile").content[0]["text"]                         # no fields: read it
@@ -558,14 +562,14 @@ class AgentTest(AppBase):
         wednesday = rss("Wed, 11 Nov 2026 00:00:00 -0500", item("2611.11001", "Wednesday Paper"))
         self.arxiv.pages[RSS_URL] = wednesday
         self.now = ny(2026, 11, 11, 0, 20)
-        self.app.scheduled("listing", self.now)
+        self.news.scheduled("listing", self.now)
         self.assertTrue(self.host.sent[-1][1].startswith("(Paper news · Wed, Nov 11: pick the papers related to the user, of 1 new"))
         self.assertEqual(len(self.host.notices), notices)       # no notice of the whole day: of the picks, once made
 
     def test_every_twenty_words_of_feedback_the_summary_is_written_again(self):
         self.set_up_interests()
         self.agent_call("profile", **PROFILE)
-        self.app.store.put_day("2026-11-09", [paper(n) for n in range(25)], "rss", ["cs.AI", "cs.DB"])
+        self.news.store.put_day("2026-11-09", [paper(n) for n in range(25)], "rss", ["cs.AI", "cs.DB"])
         self.agent_call("relevant", day="2026-11-09", picks=[{"id": "2611.20000", "score": 2, "why": "Close to it."}])
         self.request("POST", "profile", body={"fields": {"keywords": ["learned index", "cardinality estimation"]}})
         sent = len(self.host.sent)
@@ -600,15 +604,33 @@ class AgentTest(AppBase):
         self.set_up_interests()
         self.agent_call("profile", **PROFILE)
         self.agent_call("relevant", day="2026-11-10", picks=[])
-        self.host.busy = True
+        self.host.busy = True                                     # Busy: a refusal that may pass later
         sent = len(self.host.sent)
         status, _ = self.request("POST", "judge", body={"day": "2026-11-10"})
         self.assertEqual(status, 200)
         self.assertEqual(len(self.host.sent), sent)
-        self.app._outbox_timer.cancel()
+        self.assertEqual([m[2] for m in self.news._outbox], ["judge:2026-11-10"])     # kept, to send again
+        self.assertIsNone(self.request("GET", "state")[1]["status"]["error"])       # nothing to say: it waits
+        self.news._outbox_timer.cancel()
         self.host.busy = False
-        self.app._send_later()
+        self.news._send_later()
         self.assertTrue(self.host.sent[-1][1].startswith("(Paper news · Tue, Nov 10: pick the papers"))
+
+    def test_a_message_refused_for_another_reason_is_said_not_kept(self):
+        self.set_up_interests()
+        self.agent_call("profile", **PROFILE)
+        self.agent_call("relevant", day="2026-11-10", picks=[])
+        self.host.refuse = "no such agent: it was closed"         # not busy: sending it again would not help
+        sent = len(self.host.sent)
+        status, got = self.request("POST", "summarize")
+        self.assertEqual((status, got["error"]), (500, "gone"))
+        self.assertIn("couldn't be reached", got["message"])
+        self.assertIn("no such agent: it was closed", got["message"])             # the refusal, said to the user
+        self.assertEqual((len(self.host.sent), self.news._outbox), (sent, []))    # nothing kept to send again
+        self.assertIsNone(self.news.store.get("summarizing"))
+        self.assertIn("no such agent: it was closed", self.request("GET", "state")[1]["status"]["error"])
+        self.host.refuse = ""
+        self.assertEqual(self.request("POST", "judge", body={"day": "2026-11-10"})[0], 200)   # sent as it can be
 
     def asked_to_pick(self):
         """The summary saved, so the agent asked to pick Tuesday: how many messages it was sent by then."""
@@ -623,17 +645,17 @@ class AgentTest(AppBase):
     def test_an_ask_to_pick_never_answered_is_asked_again(self):
         self.asked_to_pick()
         self.now += STALE - 60
-        self.assertIsNone(self.app.scheduled("picks", self.now))
+        self.assertIsNone(self.news.scheduled("picks", self.now))
         self.assertEqual(len(self.picks_asked()), 1)               # not yet: it may still be at it
         self.now += 60
-        self.app.scheduled("picks", self.now)
+        self.news.scheduled("picks", self.now)
         self.assertEqual(len(self.picks_asked()), 2)               # never answered: asked again
-        self.assertEqual(self.app.store.judged("2026-11-10")["asked_at"], self.now)
-        self.app.scheduled("picks", self.now + 60)
+        self.assertEqual(self.news.store.judged("2026-11-10")["asked_at"], self.now)
+        self.news.scheduled("picks", self.now + 60)
         self.assertEqual(len(self.picks_asked()), 2)               # and given its time again
         self.agent_call("relevant", day="2026-11-10", picks=[])
         self.now += 2 * STALE
-        self.app.scheduled("picks", self.now)
+        self.news.scheduled("picks", self.now)
         self.assertEqual(len(self.picks_asked()), 2)               # answered: no more
 
     def test_no_ask_again_while_its_agent_works_and_only_a_few_it_took_up(self):
@@ -641,41 +663,41 @@ class AgentTest(AppBase):
         self.now += STALE - 300
         self.agent_call("paper", id="2611.10001")                  # it took the ask up, and is at it
         self.now += 600
-        self.app.scheduled("picks", self.now)
+        self.news.scheduled("picks", self.now)
         self.assertEqual(len(self.picks_asked()), 1)
         self.now += STALE
-        self.app.scheduled("picks", self.now)                      # its turn ended with no picks: asked again
+        self.news.scheduled("picks", self.now)                      # its turn ended with no picks: asked again
         self.assertEqual(len(self.picks_asked()), 2)
         self.now += 60
         self.agent_call("list")                                    # took that one up too
         for _ in range(4):
             self.now += STALE
-            self.app.scheduled("picks", self.now)
+            self.news.scheduled("picks", self.now)
         self.assertEqual(len(self.picks_asked()), ASKS_TAKEN)      # then left to the user's "Ask it to pick"
         self.assertEqual(self.request("POST", "judge", body={"day": "2026-11-10"})[0], 200)
         self.assertEqual(len(self.picks_asked()), ASKS_TAKEN + 1)
         self.now += STALE
-        self.app.scheduled("picks", self.now)                      # the user's ask: counted afresh
+        self.news.scheduled("picks", self.now)                      # the user's ask: counted afresh
         self.assertEqual(len(self.picks_asked()), ASKS_TAKEN + 2)
 
     def test_asks_it_never_took_up_go_on_to_a_limit(self):
         self.asked_to_pick()
         for _ in range(ASKS_MAX + 5):
             self.now += STALE
-            self.app.scheduled("picks", self.now)
+            self.news.scheduled("picks", self.now)
         self.assertEqual(len(self.picks_asked()), ASKS_MAX)
 
     def test_an_ask_waiting_for_its_terminal_is_not_asked_again(self):
         self.asked_to_pick()
         self.host.busy = True
         self.now += STALE
-        self.app.scheduled("picks", self.now)                      # asked again: kept, its terminal busy
+        self.news.scheduled("picks", self.now)                      # asked again: kept, its terminal busy
         self.now += STALE
-        self.app.scheduled("picks", self.now)                      # still kept: not one more
-        self.assertEqual([m[2] for m in self.app._outbox], ["judge:2026-11-10"])
-        self.app._outbox_timer.cancel()
+        self.news.scheduled("picks", self.now)                      # still kept: not one more
+        self.assertEqual([m[2] for m in self.news._outbox], ["judge:2026-11-10"])
+        self.news._outbox_timer.cancel()
         self.host.busy = False
-        self.app._send_later()
+        self.news._send_later()
         self.assertEqual(len(self.picks_asked()), 2)
 
     def test_only_the_newest_day_is_asked_again(self):
@@ -683,18 +705,18 @@ class AgentTest(AppBase):
         wednesday = rss("Wed, 11 Nov 2026 00:00:00 -0500", item("2611.11001", "Wednesday Paper"))
         self.arxiv.pages[RSS_URL] = wednesday
         self.now = ny(2026, 11, 11, 0, 20)
-        self.app.scheduled("listing", self.now)
+        self.news.scheduled("listing", self.now)
         self.agent_call("relevant", day="2026-11-11", picks=[])
         self.now += STALE
         sent = len(self.host.sent)
-        self.app.scheduled("picks", self.now)
+        self.news.scheduled("picks", self.now)
         self.assertEqual(len(self.host.sent), sent)                # Tuesday never answered, but not the newest
 
     def test_no_ask_again_before_the_agent_was_ever_asked(self):
         self.set_up_interests()
         self.now += STALE
         sent = len(self.host.sent)
-        self.app.scheduled("picks", self.now)                      # no summary yet: nothing to pick by
+        self.news.scheduled("picks", self.now)                      # no summary yet: nothing to pick by
         self.assertEqual(len(self.host.sent), sent)
 
     def test_its_agent_is_found_on_the_window_it_works_with_now(self):
@@ -714,16 +736,19 @@ class AgentTest(AppBase):
             with self.subTest(bad=bad):
                 self.assertEqual(self.request("POST", "interests", body=bad)[0], 400)
         self.assertEqual(self.host.started, [])
-        self.assertEqual(self.request("POST", "judge", body={"day": "2026-11-10"})[0], 409)   # no summary yet
+        status, got = self.request("POST", "judge", body={"day": "2026-11-10"})
+        self.assertEqual((status, got["error"]), (403, "refused"))                 # no summary yet
+        self.assertIn("no summary of your interests yet", got["message"])
 
 
 class ManifestTest(unittest.TestCase):
     def test_it_loads_with_its_schedule_and_tools(self):
         m = load(FOLDER)
         self.assertEqual((m.name, m.label, m.instances, m.access), ("paper_news", "Paper news", "one", "task"))
+        self.assertEqual(list(m.backend.command), ["python", "-m", "galaxia_paper_news.backend"])   # a plain program
         self.assertEqual([t.mcp("paper_news")["name"] for t in m.tools],
                          ["paper_news_list", "paper_news_paper", "paper_news_profile", "paper_news_relevant"])
-        import interests as it
+        from galaxia_paper_news import interests as it
         props = m.tool("profile").input_schema["properties"]
         self.assertEqual(list(props), list(it.FIELD_NAMES))                     # the summary's fields, as the app's
         self.assertEqual([props[n].get("description") for n in it.FIELD_NAMES], [f[3] for f in it.FIELDS])

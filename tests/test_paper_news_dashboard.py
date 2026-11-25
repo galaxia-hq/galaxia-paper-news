@@ -8,12 +8,12 @@ import time
 import unittest
 import unittest.mock
 
-from test_paper_news import FOLDER, item, ny, rss  # noqa: E402 - (puts the app's folder on the path)
+from application_layer.dashboard import app_schedules
+from application_layer.testing import NOW, Dashboard, HomeBase, until
+from galaxia_app.app import CLOCK_ENV
 
-from application_layer.dashboard import app_schedules  # noqa: E402
-from application_layer.testing import NOW, Dashboard, HomeBase, until  # noqa: E402
-from backend import FAKE_ENV  # noqa: E402
-from galaxia_app.app import CLOCK_ENV  # noqa: E402
+from galaxia_paper_news.backend import FAKE_ENV
+from test_paper_news import FOLDER, item, ny, rss
 
 FEED = "https://rss.arxiv.org/rss/cs.AI+cs.DB"
 THURSDAY = rss("Thu, 01 Oct 2026 00:00:00 -0400",
