@@ -9,10 +9,18 @@ changes; a notification of a day opens it.
 A link to a web page (a paper's arXiv page, PDF or HTML, a day's listing on arXiv) opens in the dashboard's Browser app,
 not in a browser outside it (`openPage`).
 
-Keys: j / k the next or previous paper, s save it, o open its arXiv page, Enter its abstract in full, / the find box. */
+Keys: j / k the next or previous paper, s save it, o open its arXiv page, Enter its abstract in full, / the find box.
+
+It reaches the dashboard through the panel kit (`galaxia`: Galaxia.connect()), and its backend's routes on its own
+origin (`api`). */
 (async function () {
   "use strict";
-  const ag = await AgApp.connect();
+  const galaxia = await Galaxia.connect();
+  /** Its backend's route `path` (a query of its own after "?", if any), on the panel's origin, its instance named. */
+  const api = (path, init) => {
+    const q = new URLSearchParams({ gatherer: galaxia.instance.group, instance: galaxia.instance.id });
+    return fetch(`/api/${path}${path.includes("?") ? "&" : "?"}${q}`, init);
+  };
   const $ = (id) => document.getElementById(id);
   const PAGE = 150;                                         // papers drawn at a time
   const SVG = {
@@ -29,17 +37,17 @@ Keys: j / k the next or previous paper, s save it, o open its arXiv page, Enter 
   const SCORE = { 3: "Central", 2: "Related", 1: "Worth a look" };
 
   const keep = {
-    get(k, d) { try { const v = localStorage.getItem(`paper_news:${ag.instance}:${k}`); return v === null ? d : JSON.parse(v); } catch { return d; } },
-    set(k, v) { try { localStorage.setItem(`paper_news:${ag.instance}:${k}`, JSON.stringify(v)); } catch { /* storage off: kept for now only */ } },
+    get(k, d) { try { const v = localStorage.getItem(`paper_news:${galaxia.instance.id}:${k}`); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(`paper_news:${galaxia.instance.id}:${k}`, JSON.stringify(v)); } catch { /* storage off: kept for now only */ } },
   };
   async function get(path) {
-    const r = await ag.api(path);
+    const r = await api(path);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `${r.status}`);
     return j;
   }
   async function post(path, body) {
-    const r = await ag.api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    const r = await api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `${r.status}`);
     return j;
@@ -60,7 +68,7 @@ Keys: j / k the next or previous paper, s save it, o open its arXiv page, Enter 
   // A web page opened in the dashboard's Browser app, by app_kit's open-url intent: in a Browser shown beside this panel
   // (a new tab of it), else in a new Browser. No app here to take it (no Browser installed): a tab of the browser's own.
   function openPage(url) {
-    ag.intents.open("open-url", { url }).catch(() => window.open(url, "_blank", "noopener"));
+    galaxia.ui.intent("open-url", { data: { url } }).catch(() => window.open(url, "_blank", "noopener"));
   }
   // Every link to a web page in the panel, plainly clicked: there. A click with a key held (⌘, Ctrl, Shift, ⌥) or another
   // button is left to the browser -- a tab of its own, outside -- as a link in an actor's pane is.
@@ -500,7 +508,7 @@ Keys: j / k the next or previous paper, s save it, o open its arXiv page, Enter 
       form, err, el("div", { class: "row" }, el("button", { class: "btn", type: "button", onclick: (e) => send(e.currentTarget) }, "Save and rewrite the summary"))));
     if (m.agent) page.append(el("section", { class: "sec" }, el("h2", null, "The agent"),
       el("p", { class: "hint" }, "The Paper news actor. Ask it why it picked a paper, or for more like one."),
-      el("div", { class: "row" }, button("Talk to it", () => { try { ag.agents.focus(m.agent); } catch { /* not in this page */ } }))));
+      el("div", { class: "row" }, button("Talk to it", () => galaxia.ui.focus(m.agent).catch(() => { /* not in this page */ })))));
     fit(page);
   }
 
@@ -594,7 +602,7 @@ Keys: j / k the next or previous paper, s save it, o open its arXiv page, Enter 
   });
   $("find").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.value.trim() && S.view?.type !== "search") { S.find = e.target.value; searchAll(); } });
 
-  ag.onMessage(async (m) => {
+  galaxia.ui.onMessage(async (m) => {
     if (!m || !m.news) return;
     const before = latestDay();
     await loadState();
@@ -613,7 +621,7 @@ Keys: j / k the next or previous paper, s save it, o open its arXiv page, Enter 
       open(v, { keepScroll: true });                          // not under the reader's typing
     }
   });
-  ag.notices.onOpen((where) => { if (where && where.day) open({ type: "day", day: where.day, tab: "for" }); });
+  galaxia.notices.onOpen((where) => { if (where && where.day) open({ type: "day", day: where.day, tab: "for" }); });
   // A link to it clicked in Chat (app.toml's [[links]]): a day's listing, all of it; a paper, in the listing of the day
   // it was in -- picked, as j/k pick one, and scrolled to. Before the state is read: once it is.
   let linked = null, started = false;
@@ -633,7 +641,10 @@ Keys: j / k the next or previous paper, s save it, o open its arXiv page, Enter 
     const item = document.querySelector(`.pp[data-id="${CSS.escape(v.id)}"]`);
     if (item) { item.scrollIntoView({ block: "center" }); item.focus({ preventScroll: true }); }
   }
-  ag.links.onOpen((l) => { if (started) openLinked(l); else linked = l; });
+  galaxia.links.onOpen((form, values, part) => {
+    const l = { form, values: values || {}, part: part || "" };
+    if (started) openLinked(l); else linked = l;
+  });
 
   await loadState();
   started = true;

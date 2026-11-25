@@ -8,6 +8,7 @@ catch-up page.
     listing_day(now)         the day whose listing is out at `now`: arXiv announces Sunday to Thursday at 20:00 New
                              York time, and the feed carries it from midnight, as the next weekday's
     weekdays(after, until)   the listing days between two
+    canned(path)             arXiv's pages from a file, for the app's own tests: a fetch like `get`
 
 arXiv asks programs to send at most one request every 3 seconds (PAUSE), and to say who they are (USER_AGENT). Its
 search API (export.arxiv.org/api) is not used: it has no notion of what was announced on a day, and it often refuses
@@ -97,6 +98,20 @@ def get(url: str, timeout: float = TIMEOUT) -> bytes:
         raise FetchError(f"arXiv answered {exc.code} {exc.reason} for {url}", later) from None
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise FetchError(f"couldn't reach arXiv ({getattr(exc, 'reason', exc)})") from None
+
+
+def canned(path: str):
+    """arXiv's pages from a file, for the app's own tests (backend.py's FAKE_ENV): a fetch like `get`, answering each URL
+    the file has now ({url: the page's text}) and 404 for any other -- arXiv itself never reached."""
+    import json
+
+    def fetch(url: str, timeout: float = TIMEOUT) -> bytes:
+        with open(path, encoding="utf-8") as fh:
+            pages = json.load(fh)
+        if url not in pages:
+            raise FetchError(f"arXiv answered 404 Not Found for {url}", False)
+        return pages[url].encode("utf-8")
+    return fetch
 
 
 def rss(categories: Iterable[str], fetch=get) -> Listing:

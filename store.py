@@ -25,7 +25,7 @@ import threading
 import time
 from typing import Dict, Iterable, List, Optional
 
-from .feed import KINDS, Paper, links
+from feed import KINDS, Paper, links
 
 SETTINGS = {
     "categories": ["cs.AI", "cs.DB"],   # arXiv's categories whose listing is fetched

@@ -1,11 +1,12 @@
-"""Paper news's backend (app.toml): each weekday's listing of the user's arXiv categories, fetched by its schedule
+"""Paper news's backend (app.toml), a process of its own written with galaxia_app (`python -m galaxia_app.run
+backend:PaperNewsApp`, in this folder): each weekday's listing of the user's arXiv categories, fetched by its schedule
 just after arXiv's feed takes it (feed.py), kept (store.py); its own agent picks the papers related to the user's
 research (interests.py), and the user is told what is for them. Agents attached to it read the listings with its tools.
 
 What the user is interested in, and the agent:
   - The user tells the app what they work on (`interests`: their profile's address, keywords, topics, papers they want
     related work on, their own words). The app asks its agent -- an actor of its own, started with that first message
-    if it has none (Host.start_agent), named "Paper news" -- to write a structured summary of it (interests.FIELDS), which
+    if it has none (agents.start), named "Paper news" -- to write a structured summary of it (interests.FIELDS), which
     the agent saves with paper_news_profile. The user can edit any field; the fields they wrote are kept as theirs.
   - Each day that comes in, the agent is sent the summary and the day's papers (titles, abstracts) and saves the ones
     relevant to the user with paper_news_relevant: each with a score and why. The user is notified of those, and the panel
@@ -48,20 +49,25 @@ The panel's routes (its own origin, /api/...):
     POST profile   {fields}       summary fields written by the user: theirs from then on
     POST summarize                the agent asked again to write the summary (one asked for that never came)
     POST feedback  {id, verdict, day}   the user's word on a paper: "relevant", "not", or null (taken back)
-    POST judge     {day}          the agent asked to pick a day's papers (again)"""
+    POST judge     {day}          the agent asked to pick a day's papers (again)
+
+arXiv, in the app's own tests: a fake of its pages (feed.canned), named by PAPER_NEWS_ARXIV (FAKE_ENV), the file of
+them -- what the browser tests run it against, in its own process."""
 
 import json
+import os
 import re
 import threading
 import time
 from datetime import date, timedelta
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
-from application_layer.app_kit import App, AppError, Caller, Instance, Response, ToolResult
+from galaxia_app import App, Caller, GalaxiaError, Here, Refused, Response, ToolResult
+from galaxia_app.manifest import load
 
-from . import feed
-from . import interests as it
-from .store import Store
+import feed
+import interests as it
+from store import Store
 
 WAIT_RETRY = 1800.0          # seconds until a run waiting for the day's listing tries again
 ERROR_RETRY = 900.0          # and one that couldn't reach arXiv
@@ -79,13 +85,29 @@ AGENT_NAME = "Paper news"
 LISTED = ("new", "cross")
 UPDATED = ("replace", "replace-cross")
 WHY_CHARS = 300
+FAKE_ENV = "PAPER_NEWS_ARXIV"   # a file of arXiv's pages (feed.canned), for the app's own tests: arXiv not reached
+FOLDER = os.path.dirname(os.path.abspath(__file__))
 _ID = re.compile(r"^(?:arXiv:)?(?:\S*/abs/)?(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?$", re.I)
 
 
+class Refusal(Exception):
+    """What the panel's request is refused with: what the user is told, and the request's status."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
 class PaperNewsApp(App):
-    def __init__(self, fetch: Callable[[str], bytes] = feed.get, clock: Callable[[], float] = time.time,
-                 pause: float = feed.PAUSE):
-        self._get, self._clock, self._pause = fetch, clock, pause
+    def __init__(self, fetch: Optional[Callable[[str], bytes]] = None, clock: Optional[Callable[[], float]] = None,
+                 pause: Optional[float] = None):
+        canned = os.environ.get(FAKE_ENV)
+        if fetch is None:
+            fetch = feed.canned(canned) if canned else feed.get
+        if pause is None:
+            pause = 0.0 if canned else feed.PAUSE
+        self._get, self._clock, self._pause = fetch, clock or time.time, pause
+        self.manifest = load(FOLDER)
         self.store: Optional[Store] = None
         self._run = threading.Lock()                      # one run at a time
         self._state = threading.Lock()
@@ -95,9 +117,21 @@ class PaperNewsApp(App):
         self._stopped = False
         self.status = {"fetching": False, "waiting": None, "error": None, "checked": None}
 
-    def start(self, host) -> None:
-        super().start(host)
-        self.store = Store(host.folder())
+    def start(self, galaxia) -> None:
+        super().start(galaxia)
+        self.store = Store(galaxia.data.folder())
+        galaxia.instances.on_open(self.open)
+        galaxia.requests.handle(self.request)
+        for name in ("listing", "picks"):
+            galaxia.schedules.on(name, lambda due, name=name: self.scheduled(name, due))
+        for tool in ("list", "paper", "profile", "relevant"):
+            galaxia.tools.handle(tool, lambda here, args, caller, tool=tool: self.call(here, tool, args, caller))
+
+    def instances(self) -> List[Here]:
+        """Its instances open, in every group."""
+        if self.galaxia is None:
+            return []
+        return [self.galaxia.at(i) for i in self.galaxia.instances.list()]
 
     def stop(self) -> None:
         self._stopped = True
@@ -110,10 +144,10 @@ class PaperNewsApp(App):
 
     # -- the instance
 
-    def open(self, instance: Instance, args: dict) -> Instance:
+    def open(self, here: Here, args: dict) -> dict:
         if not self.store.days():                         # the first: today's listing at once, not at the schedule's time
             self.fetch_later()
-        return Instance(**{**instance.to_dict(), "title": "Paper news"})
+        return {"title": "Paper news"}
 
     # -- a run
 
@@ -240,20 +274,18 @@ class PaperNewsApp(App):
             text += f" · {days - 1} earlier day{'s' if days > 2 else ''} caught up"
         text += " · set up your interests to see picks for you"
         show = ("ag", "system") if s["notify_system"] else ("ag",)
-        for i in self.host.instances():
+        for i in self.instances():
             try:
-                self.host.notify(i, title, text, key="listing", show=show, where={"day": day})
-            except AppError:
+                i.notices.send(title, text, "listing", list(show), {"day": day})
+            except GalaxiaError:
                 pass
         self._tell({"news": "days", "day": day})
 
     def _tell(self, message: dict) -> None:
-        if self.host is None:
-            return
-        for i in self.host.instances():
+        for i in self.instances():
             try:
-                self.host.tell_panel(i, message)
-            except AppError:
+                i.panels.tell(message)
+            except GalaxiaError:
                 pass
 
     def _set(self, **values) -> None:
@@ -262,37 +294,37 @@ class PaperNewsApp(App):
 
     # -- its agent
 
-    def _agent(self):
+    def _agent(self) -> Optional[Tuple[Here, str]]:
         """(instance, channel) of its agent: the one it started, while it is attached to an instance open -- the one it
         was started in, or another it works with now (the dashboard's: one of a group the agent moved to, which had
         its own); None: none."""
         a = self.store.get("agent")
-        if not a or self.host is None:
+        if not a or self.galaxia is None:
             return None
-        found = [i for i in self.host.instances() if a.get("channel") in self.host.attached(i)]
-        inst = next((i for i in found if i.id == a.get("instance")), found[0] if found else None)
+        found = [i for i in self.instances() if a.get("channel") in i.agents.attached()]
+        inst = next((i for i in found if i.instance.id == a.get("instance")), found[0] if found else None)
         return (inst, a["channel"]) if inst is not None else None
 
-    def _tell_agent(self, text: str, instance: Optional[Instance] = None, key: Optional[str] = None) -> bool:
+    def _tell_agent(self, text: str, instance: Optional[Here] = None, key: Optional[str] = None) -> bool:
         """`text` to its agent -- one started with it, in `instance` (else the first open), if it has none. A terminal
-        that can't take it now: kept, sent again later -- in place of one of the same `key` kept. -> whether it went,
-        or waits to."""
+        that can't take it now (agents.send refused): kept, sent again later -- in place of one of the same `key` kept.
+        -> whether it went, or waits to."""
         got = self._agent()
         try:
             if got is not None:
-                self.host.send_agent(got[0], got[1], text)
+                got[0].agents.send(got[1], text)
                 return True
-            inst = instance or next(iter(self.host.instances()), None)
+            inst = instance or next(iter(self.instances()), None)
             if inst is None:
                 return False                                 # open nowhere: no one to tell
-            ch = self.host.start_agent(inst, text, name=AGENT_NAME)
-            self.store.put("agent", {"instance": inst.id, "gatherer": inst.gatherer, "channel": ch})
+            ch = inst.agents.start(text, name=AGENT_NAME)
+            self.store.put("agent", {"instance": inst.instance.id, "gatherer": inst.instance.gatherer, "channel": ch})
             self._tell({"news": "agent"})
             return True
-        except AppError as exc:
-            if exc.status == 409:
-                self._later(text, key)
-                return True
+        except Refused:
+            self._later(text, key)
+            return True
+        except GalaxiaError as exc:
             self._set(error=f"couldn't reach the Paper news agent: {exc}")
             return False
 
@@ -314,9 +346,9 @@ class PaperNewsApp(App):
                 if got is None:
                     self._tell_agent(text, key=key)
                 else:
-                    self.host.send_agent(got[0], got[1], text)
-            except AppError as exc:
-                if exc.status == 409 and tries + 1 < SEND_TRIES:
+                    got[0].agents.send(got[1], text)
+            except GalaxiaError as exc:
+                if isinstance(exc, Refused) and tries + 1 < SEND_TRIES:
                     with self._state:
                         if key is None or all(m[2] != key for m in self._outbox):    # not one newer of it, meanwhile
                             self._outbox.append([text, tries + 1, key])
@@ -331,10 +363,10 @@ class PaperNewsApp(App):
         a = self.store.get(key)
         return a if a and self._clock() - a.get("at", 0) < STALE else None
 
-    def _ask_summary(self, why: str, instance: Optional[Instance] = None) -> None:
+    def _ask_summary(self, why: str, instance: Optional[Here] = None) -> None:
         inputs = self.store.get("interests")
         if not inputs:
-            raise AppError("Set up your interests first.")
+            raise Refusal("Set up your interests first.")
         prof = self.store.get("profile")
         feedback = self.store.feedback_since(prof["feedback_seq"] if prof else 0)
         text = it.summarize_message(inputs, prof["fields"] if prof else None, prof.get("edited", []) if prof else [],
@@ -343,10 +375,10 @@ class PaperNewsApp(App):
         self._tell({"news": "interests"})
         if not self._tell_agent(text, instance):
             self.store.put("summarizing", None)
-            raise AppError("the Paper news agent couldn't be reached" + (f": {self.status['error']}"
-                                                                     if self.status.get("error") else ""), 502)
+            raise Refusal("the Paper news agent couldn't be reached" + (f": {self.status['error']}"
+                                                                      if self.status.get("error") else ""), 502)
 
-    def _ask_judge(self, day: str, instance: Optional[Instance] = None, again: bool = False) -> bool:
+    def _ask_judge(self, day: str, instance: Optional[Here] = None, again: bool = False) -> bool:
         """The agent asked to pick `day`'s papers related to the user: False if there's no summary yet, or no such
         day. A day with no new papers is judged at once, with none. Not `again` (`_ask_again`'s): the day's asks
         counted from this one."""
@@ -465,11 +497,11 @@ class PaperNewsApp(App):
         text = " · ".join(titles[p["id"]] for p in best[:2])[:380] + (f" · and {len(best) - 2} more" if len(best) > 2
                                                                       else "")
         show = ("ag", "system") if self.store.settings()["notify_system"] else ("ag",)
-        for i in self.host.instances():
+        for i in self.instances():
             try:
-                self.host.notify(i, f"{len(picks)} paper{'s' if len(picks) != 1 else ''} for you · {_said(day)}",
-                                 text, key="listing", show=show, where={"day": day})
-            except AppError:
+                i.notices.send(f"{len(picks)} paper{'s' if len(picks) != 1 else ''} for you · {_said(day)}", text,
+                               "listing", list(show), {"day": day})
+            except GalaxiaError:
                 pass
 
     def interests(self) -> dict:
@@ -488,7 +520,7 @@ class PaperNewsApp(App):
         try:
             given = it.clean_profile(ask.get("fields") or {}, partial=True)
         except it.InterestError as exc:
-            raise AppError(str(exc)) from None
+            raise Refusal(str(exc)) from None
         was = self.store.get("profile")
         fields = {**(was["fields"] if was else it.clean_profile({})), **given}
         changed = [k for k in given if not was or was["fields"].get(k) != given[k]]
@@ -498,13 +530,13 @@ class PaperNewsApp(App):
                                    "feedback_seq": (was or {}).get("feedback_seq", self.store.feedback_seq())})
         self._tell({"news": "interests"})
 
-    def _feedback(self, ask: dict, instance: Optional[Instance]) -> dict:
+    def _feedback(self, ask: dict, instance: Optional[Here]) -> dict:
         verdict = ask.get("verdict")
         if verdict not in ("relevant", "not", None):
-            raise AppError('verdict: "relevant", "not", or null')
+            raise Refusal('verdict: "relevant", "not", or null')
         day = str(ask.get("day") or "") or None
         if not self.store.feedback(str(ask.get("id") or ""), verdict, day):
-            raise AppError("no such paper", 404)
+            raise Refusal("no such paper", 404)
         prof = self.store.get("profile")
         count = len(self.store.feedback_since(prof["feedback_seq"] if prof else 0))
         asked = False
@@ -529,7 +561,7 @@ class PaperNewsApp(App):
     def state(self) -> dict:
         self._look_if_missing()
         now = self._clock()
-        fetches = [s for s in self.manifest.schedules if s.name == "listing"] if self.manifest else []   # not "picks"
+        fetches = [s for s in self.manifest.schedules if s.name == "listing"]                     # not "picks"
         nxt = min((t for t in (s.next(now) for s in fetches) if t), default=None)
         with self._state:
             status = dict(self.status)
@@ -543,7 +575,8 @@ class PaperNewsApp(App):
                 "status": {**status, "next": nxt, "expected": feed.listing_day(now),
                            "schedule": [s.to_dict()["said"] for s in fetches]}}
 
-    def request(self, instance, method, path, query, body):
+    def request(self, instance: Optional[Here], req) -> Response:
+        method, path, query, body = req.method, req.path, req.query, req.body
         try:
             if method == "GET":
                 if path == "state":
@@ -599,7 +632,7 @@ class PaperNewsApp(App):
                         return Response.json({"error": "no summary of your interests yet, or no such day"}, 409)
                     self._tell({"news": "days", "day": day})
                     return Response.json({"asked": True})
-        except AppError as exc:
+        except Refusal as exc:
             return Response.json({"error": str(exc)}, exc.status)
         except ValueError:
             return Response.json({"error": "a JSON object, please"}, 400)
@@ -612,10 +645,10 @@ class PaperNewsApp(App):
             if isinstance(cats, str):
                 cats = cats.replace(",", " ").split()
             if not isinstance(cats, list) or not cats or len(cats) > CATEGORIES_MAX:
-                raise AppError(f"Enter 1 to {CATEGORIES_MAX} arXiv categories, such as cs.AI.")
+                raise Refusal(f"Enter 1 to {CATEGORIES_MAX} arXiv categories, such as cs.AI.")
             bad = [c for c in cats if not feed.is_category(c)]
             if bad:
-                raise AppError(f"Not an arXiv category: {', '.join(map(str, bad))}. "
+                raise Refusal(f"Not an arXiv category: {', '.join(map(str, bad))}. "
                                "Categories look like cs.AI or stat.ML.")
             values["categories"] = list(dict.fromkeys(cats))
         for k in ("replacements", "notify_system"):
@@ -630,7 +663,7 @@ class PaperNewsApp(App):
 
     # -- agents
 
-    def call(self, instance: Instance, tool: str, args: dict, caller: Caller) -> ToolResult:
+    def call(self, instance: Here, tool: str, args: dict, caller: Caller) -> ToolResult:
         a = self.store.get("agent")
         if a and caller.channel and caller.channel == a.get("channel"):
             self.store.put("agent_used", self._clock())        # its agent at work: `_ask_again` waits
@@ -642,7 +675,7 @@ class PaperNewsApp(App):
             return self._profile_tool(args)
         if tool == "relevant":
             return self._relevant_tool(args)
-        raise AppError(f"{tool}: not a tool of Paper news")
+        return ToolResult.error(f"{tool}: not a tool of Paper news")
 
     def _list(self, args: dict) -> str:
         days = [d for d in self.store.days() if d["status"] == "got"]
