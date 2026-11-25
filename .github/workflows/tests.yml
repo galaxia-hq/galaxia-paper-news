@@ -71,7 +71,7 @@ jobs:
       - name: Galaxia installed, with the dashboard's dependencies
         run: pip install -e "../galaxia[dashboard]"
       - name: Build the dashboard's page (its tests serve it)
-        run: python -m application_layer.dashboard.page_build
+        run: python -m application_layer.server.page_build
       - name: This app, installed (its dependencies with it)
         run: pip install -e .
       - name: Its Node packages, from its lockfile

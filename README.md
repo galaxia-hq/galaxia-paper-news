@@ -32,7 +32,7 @@ corepack pnpm exec playwright install chromium firefox webkit
 ```
 
 Galaxia installed with `-e` from a checkout builds its dashboard's page when the dashboard first starts; build it once
-before the browser tests: `python -m application_layer.dashboard.page_build`. To try the app in a dashboard of your
+before the browser tests: `python -m application_layer.server.page_build`. To try the app in a dashboard of your
 own, add the folder holding this one to `AG_APPS_PATH` and restart the dashboard.
 
 ## Test
