@@ -166,7 +166,7 @@ def setup(galaxia, fetch: Optional[Callable[[str], bytes]] = None, clock: Option
         pid, on = str(_object(body).get("id") or ""), bool(body.get("saved", True))
         if not news.store.save(pid, on):
             raise NotFound("no such paper")
-        news.tell({"news": "saved", "id": body.get("id"), "saved": on})
+        news.tell_panels({"news": "saved", "id": body.get("id"), "saved": on})
         return {"ok": True}
 
     @galaxia.requests.post("settings")
@@ -207,7 +207,7 @@ def setup(galaxia, fetch: Optional[Callable[[str], bytes]] = None, clock: Option
         day = str(_object(body).get("day") or "")
         if not news.ask_judge(day, here):
             raise Refused("no summary of your interests yet, or no such day")
-        news.tell({"news": "days", "day": day})
+        news.tell_panels({"news": "days", "day": day})
         return {"asked": True}
 
     return news
@@ -292,7 +292,7 @@ class PaperNews:
                 return self._fetch(force)
             finally:
                 self._set(fetching=False, checked=self._clock())
-                self.tell({"news": "status"})
+                self.tell_panels({"news": "status"})
 
     def _fetch(self, force: bool) -> Optional[float]:
         now = self._clock()
@@ -361,7 +361,7 @@ class PaperNews:
         again."""
         if self.store.get("profile"):
             self.ask_judge(day)
-            self.tell({"news": "days", "day": day})
+            self.tell_panels({"news": "days", "day": day})
             return
         s = self.store.settings()
         info = next((d for d in self.store.days() if d["day"] == day), None)
@@ -379,9 +379,10 @@ class PaperNews:
                 i.notices.send(title, text, "listing", list(show), {"day": day})
             except GalaxiaError:
                 pass
-        self.tell({"news": "days", "day": day})
+        self.tell_panels({"news": "days", "day": day})
 
-    def tell(self, message: dict) -> None:
+    def tell_panels(self, message: dict) -> None:
+        """`message` to every open panel of each instance (what changed: {news: ...})."""
         for i in self.instances():
             try:
                 i.panels.tell(message)
@@ -419,7 +420,7 @@ class PaperNews:
                 return False                                 # open nowhere: no one to tell
             ch = inst.agents.start(text, name=AGENT_NAME)
             self.store.put("agent", {"instance": inst.instance.id, "gatherer": inst.instance.gatherer, "channel": ch})
-            self.tell({"news": "agent"})
+            self.tell_panels({"news": "agent"})
             return True
         except Busy:                                         # its terminal can't take it now: sent again later
             self._later(text, key)
@@ -474,7 +475,7 @@ class PaperNews:
         text = it.summarize_message(inputs, prof["fields"] if prof else None, prof.get("edited", []) if prof else [],
                                     feedback, why)
         self.store.put("summarizing", {"at": self._clock(), "why": why, "feedback_seq": self.store.feedback_seq()})
-        self.tell({"news": "interests"})
+        self.tell_panels({"news": "interests"})
         if not self._tell_agent(text, instance):
             self.store.put("summarizing", None)
             raise Gone("the Paper news agent couldn't be reached" + (f": {self.status['error']}"
@@ -548,7 +549,7 @@ class PaperNews:
                                    "edited": was.get("edited", []), "version": was.get("version", 0) + 1,
                                    "feedback_seq": asked.get("feedback_seq", self.store.feedback_seq())})
         self.store.put("summarizing", None)
-        self.tell({"news": "interests"})
+        self.tell_panels({"news": "interests"})
         said = "Saved the summary."
         latest = self._latest()
         if latest and not (self.store.judged(latest) or {}).get("done_at") and self.ask_judge(latest):
@@ -588,7 +589,7 @@ class PaperNews:
             return ToolResult.error(f"paper_news_relevant: not in {day}'s listing: {', '.join(unknown)}. Nothing was "
                                     f"saved: call it again with ids from that day's papers.")
         self.store.pick(day, picks)
-        self.tell({"news": "days", "day": day})
+        self.tell_panels({"news": "days", "day": day})
         if picks:
             self._notify_picks(day, picks)
         return ToolResult.text(f"Saved {len(picks)} pick{'s' if len(picks) != 1 else ''} for {day}.")
@@ -630,7 +631,7 @@ class PaperNews:
                                    "edited": sorted(set((was or {}).get("edited", [])) | set(changed)),
                                    "version": (was or {}).get("version", 0) + 1,
                                    "feedback_seq": (was or {}).get("feedback_seq", self.store.feedback_seq())})
-        self.tell({"news": "interests"})
+        self.tell_panels({"news": "interests"})
 
     def feedback(self, ask: dict, instance: Optional[Here]) -> dict:
         verdict = ask.get("verdict")
@@ -645,7 +646,7 @@ class PaperNews:
         if prof and count >= FEEDBACK_EVERY and not self._asking("summarizing"):
             self.ask_summary("feedback", instance)
             asked = True
-        self.tell({"news": "feedback"})
+        self.tell_panels({"news": "feedback"})
         return {"count": 0 if asked else count, "every": FEEDBACK_EVERY, "summarizing": asked}
 
     # -- the panel
@@ -705,7 +706,7 @@ class PaperNews:
         after = self.store.set(**values)
         if after["categories"] != before["categories"]:
             self.fetch_later(force=True)
-        self.tell({"news": "settings"})
+        self.tell_panels({"news": "settings"})
         return after
 
     # -- agents
