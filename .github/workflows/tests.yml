@@ -1,0 +1,91 @@
+# Paper news' tests, against Galaxia checked out from its repository (Galaxia's application_layer/testing/README.md):
+# its Python tests (tests/, unittest), its backend checked against the protocol (galaxia_app's conformance), and
+# its browser tests in Chromium, Firefox and WebKit on a dashboard of Galaxia's test home with this app installed
+# (playwright.config.ts).
+#
+# Galaxia's repository is private: the run checks it out with a read-only deploy key, this repository's secret
+# GALAXIA_DEPLOY_KEY (README.md, "CI"). Without it, the run says so and stops there, passing. By hand (Run workflow),
+# Galaxia's branch, tag or commit to test against can be given; else its default branch.
+
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      galaxia_ref:
+        description: "Galaxia's branch, tag or commit to test against (empty: its default branch)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  galaxia-key:
+    # Whether Galaxia can be checked out: its deploy key set here. A job of its own, as a job's `if` can't read secrets.
+    runs-on: ubuntu-latest
+    outputs:
+      set: ${{ steps.key.outputs.set }}
+    steps:
+      - name: The secret GALAXIA_DEPLOY_KEY
+        id: key
+        env:
+          KEY: ${{ secrets.GALAXIA_DEPLOY_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Tests not run: no GALAXIA_DEPLOY_KEY::This repository has no secret GALAXIA_DEPLOY_KEY, so Galaxia (szeighami/Galaxia, private) can't be checked out and the tests did not run. Add a read-only deploy key to szeighami/Galaxia (Settings > Deploy keys) and its private key here as the Actions secret GALAXIA_DEPLOY_KEY (Settings > Secrets and variables > Actions): README.md, CI."
+            echo "set=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  tests:
+    needs: galaxia-key
+    if: needs.galaxia-key.outputs.set == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+      - name: Galaxia
+        uses: actions/checkout@v4
+        with:
+          repository: szeighami/Galaxia
+          ref: ${{ inputs.galaxia_ref }}
+          ssh-key: ${{ secrets.GALAXIA_DEPLOY_KEY }}
+          path: galaxia
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: corepack enable
+      - name: Galaxia installed, with the dashboard's dependencies
+        run: pip install -e "../galaxia[dashboard]"
+      - name: Build the dashboard's page (its tests serve it)
+        run: python -m application_layer.dashboard.page_build
+      - name: This app, installed (its dependencies with it)
+        run: pip install -e .
+      - name: Its Node packages, from its lockfile
+        run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Its Python tests
+        run: python -m unittest discover -s tests
+      - name: Its backend checked against the protocol
+        run: python -m galaxia_app.conformance --app . -- python -m galaxia_paper_news.backend
+      - name: Its browser tests
+        env:
+          GALAXIA_PYTHON: python
+        run: pnpm e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: app/playwright-report/

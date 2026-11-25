@@ -1,7 +1,12 @@
+# what pnpm and Playwright make, and the link to Galaxia's Playwright helpers its config makes (playwright.config.ts)
 node_modules
 test-results/
 playwright-report/
 e2e/galaxia
+# its Python package installed in place (pip install -e .), Python's caches, a venv
 *.egg-info/
-build/
 __pycache__/
+*.pyc
+.venv/
+/build/
+/dist/
