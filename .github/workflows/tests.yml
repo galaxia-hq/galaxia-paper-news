@@ -7,6 +7,10 @@
 # Galaxia's repository is private: the run checks it out with a read-only deploy key, this repository's secret
 # GALAXIA_DEPLOY_KEY (README.md, "CI"). Without it, the run says so and stops there, passing. By hand (Run workflow),
 # Galaxia's branch, tag or commit to test against can be given; else its default branch.
+#
+# Galaxia depends on ag (szeighami/ag, private too: pyproject.toml's dependencies, a git URL at a tag), which pip
+# fetches over SSH as Galaxia is installed, with a deploy key of its own, the secret AG_DEPLOY_KEY. Without it,
+# the run says so and stops there, passing, as without the others.
 
 name: Tests
 
@@ -26,22 +30,28 @@ permissions:
 
 jobs:
   galaxia-key:
-    # Whether Galaxia can be checked out: its deploy key set here. A job of its own, as a job's `if` can't read secrets.
+    # Whether Galaxia can be checked out and installed: its deploy keys set here. A job of its own, as a job's `if`
+    # can't read secrets.
     runs-on: ubuntu-latest
     outputs:
       set: ${{ steps.key.outputs.set }}
     steps:
-      - name: The secret GALAXIA_DEPLOY_KEY
+      - name: The secrets GALAXIA_DEPLOY_KEY and AG_DEPLOY_KEY
         id: key
         env:
           KEY: ${{ secrets.GALAXIA_DEPLOY_KEY }}
+          AG_KEY: ${{ secrets.AG_DEPLOY_KEY }}
         run: |
-          if [ -n "$KEY" ]; then
-            echo "set=true" >> "$GITHUB_OUTPUT"
-          else
+          set=true
+          if [ -z "$KEY" ]; then
             echo "::notice title=Tests not run: no GALAXIA_DEPLOY_KEY::This repository has no secret GALAXIA_DEPLOY_KEY, so Galaxia (szeighami/Galaxia, private) can't be checked out and the tests did not run. Add a read-only deploy key to szeighami/Galaxia (Settings > Deploy keys) and its private key here as the Actions secret GALAXIA_DEPLOY_KEY (Settings > Secrets and variables > Actions): README.md, CI."
-            echo "set=false" >> "$GITHUB_OUTPUT"
+            set=false
           fi
+          if [ -z "$AG_KEY" ]; then
+            echo "::notice title=Tests not run: no AG_DEPLOY_KEY::This repository has no secret AG_DEPLOY_KEY, so ag (szeighami/ag, private), which Galaxia depends on, can't be installed and the tests did not run. Add a read-only deploy key to szeighami/ag (Settings > Deploy keys) and its private key here as the Actions secret AG_DEPLOY_KEY (Settings > Secrets and variables > Actions): README.md, CI."
+            set=false
+          fi
+          echo "set=$set" >> "$GITHUB_OUTPUT"
 
   tests:
     needs: galaxia-key
@@ -68,7 +78,15 @@ jobs:
         with:
           node-version: "22"
       - run: corepack enable
-      - name: Galaxia installed, with the dashboard's dependencies
+      - name: ag reached over SSH with its deploy key, as pip fetches it (Galaxia's pyproject.toml's dependency, at a tag)
+        env:
+          KEY: ${{ secrets.AG_DEPLOY_KEY }}
+        run: |
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/ag_key" && chmod 600 "$RUNNER_TEMP/ag_key"
+          ssh-keyscan github.com > "$RUNNER_TEMP/ag_known_hosts" 2>/dev/null
+      - name: Galaxia installed, with the dashboard's dependencies (and ag, at Galaxia's tag of it)
+        env:
+          GIT_SSH_COMMAND: "ssh -i ${{ runner.temp }}/ag_key -o IdentitiesOnly=yes -o UserKnownHostsFile=${{ runner.temp }}/ag_known_hosts"
         run: pip install -e "../galaxia[dashboard]"
       - name: Build the dashboard's page (its tests serve it)
         run: python -m application_layer.server.page_build

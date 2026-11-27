@@ -58,4 +58,12 @@ Galaxia branch if given). Galaxia's repository is private, so CI checks it out w
 3. Here, Settings > Secrets and variables > Actions: a secret `GALAXIA_DEPLOY_KEY` holding `galaxia_deploy_key` (the
    private key). Then delete both files.
 
-Without the secret, a run says so in a notice and runs no tests.
+Galaxia depends on ag (szeighami/ag, private too), which pip fetches over SSH as Galaxia is installed, so CI
+has a deploy key of it as well, the same way:
+
+4. `ssh-keygen -t ed25519 -N "" -C galaxia-paper-news-ag-ci -f ag_deploy_key`
+5. In szeighami/ag, Settings > Deploy keys: add `ag_deploy_key.pub`, read-only.
+6. Here, Settings > Secrets and variables > Actions: a secret `AG_DEPLOY_KEY` holding `ag_deploy_key` (the private
+   key). Then delete both files.
+
+With either secret missing, a run says so in a notice and runs no tests.
