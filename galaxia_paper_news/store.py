@@ -30,7 +30,7 @@ from galaxia_paper_news.feed import KINDS, Paper, links
 SETTINGS = {
     "categories": ["cs.AI", "cs.DB"],   # arXiv's categories whose listing is fetched
     "replacements": False,              # new versions of older papers listed too
-    "notify_system": False,             # the day's listing also notified on this computer, not only in the dashboard
+    "notify_system": False,             # the day's listing also notified on this computer, not only in the platform
 }
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS papers (id TEXT PRIMARY KEY, version INTEGER, title TEXT NOT NULL, authors TEXT NOT NULL,

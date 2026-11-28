@@ -12,7 +12,7 @@ access = "task"
 mark = "mark.svg"
 galaxia = "1.2"
 instructions = """Paper news is the user's daily listing of new arXiv papers in their categories, fetched each weekday
-and shown in the dashboard's Paper news panel. paper_news_list gives a day's papers, one line each (id, categories, title,
+and shown in the platform's Paper news panel. paper_news_list gives a day's papers, one line each (id, categories, title,
 authors): the latest day by default, or `day` (YYYY-MM-DD, or "saved": the papers the user saved), narrowed by
 `category`, `kind` (new, cross, updated, all; default new and cross-lists) and `query` (words in the title, authors or
 abstract). paper_news_paper gives papers' abstracts and links, by id. These are what arXiv announced on the days the app

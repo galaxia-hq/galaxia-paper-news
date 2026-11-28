@@ -1,14 +1,14 @@
-"""Paper news against a real dashboard (application_layer.testing), its backend a process of its own on arXiv's pages
+"""Paper news against a real platform (application_layer.testing), its backend a process of its own on arXiv's pages
 from a file (PAPER_NEWS_ARXIV: feed.canned) and the test home's clock (GALAXIA_CLOCK_BEHIND): opened with no panel, it
-fetches the day's listing, keeps it and notifies the user; its schedule, run by the dashboard, does its work in its
-process with no panel open; its tools answer through the dashboard."""
+fetches the day's listing, keeps it and notifies the user; its schedule, run by the platform, does its work in its
+process with no panel open; its tools answer through the platform."""
 import json
 import os
 import time
 import unittest
 import unittest.mock
 
-from application_layer.testing import NOW, Dashboard, HomeBase, until
+from application_layer.testing import NOW, Platform, HomeBase, until
 from galaxia_app.app import CLOCK_ENV
 
 from galaxia_paper_news.backend import FAKE_ENV
@@ -22,7 +22,7 @@ THURSDAY = rss("Thu, 01 Oct 2026 00:00:00 -0400",
 FRIDAY = rss("Fri, 02 Oct 2026 00:00:00 -0400", item("2610.00201", "Friday's Paper", "new", ("cs.AI",)))
 
 
-class DashboardTest(HomeBase):
+class PlatformTest(HomeBase):
     def setUp(self):
         super().setUp()
         self.pages = os.path.join(self.tmp.name, "arxiv.json")
@@ -30,7 +30,7 @@ class DashboardTest(HomeBase):
         env = unittest.mock.patch.dict(os.environ, {FAKE_ENV: self.pages, CLOCK_ENV: repr(time.time() - NOW)})
         env.start()
         self.addCleanup(env.stop)
-        self.d = Dashboard(apps=[FOLDER]).within(self)
+        self.d = Platform(apps=[FOLDER]).within(self)
 
     def serve(self, page: bytes) -> None:
         with open(self.pages, "w", encoding="utf-8") as fh:
@@ -52,9 +52,9 @@ class DashboardTest(HomeBase):
         listed = self.d.post("/api/apps/call", {"app": "paper_news", "gatherer": "g", "instance": inst.id,
                                                 "tool": "list", "args": {}})
         self.assertIn("2610.00102 [cs.AI] Agents That Plan & Query", listed["content"][0]["text"])
-        # Friday's comes out: the dashboard's schedule runs the app's "listing" in its process, no panel open
+        # Friday's comes out: the platform's schedule runs the app's "listing" in its process, no panel open
         self.serve(FRIDAY)
-        s = self.d.schedules()                                    # its schedules, as the dashboard runs them
+        s = self.d.schedules()                                    # its schedules, as the platform runs them
         s.tick(NOW)                                               # first seen: from its next time on
         friday = ny(2026, 10, 2, 0, 20)                           # 00:20 in New York, Friday's listing out
         self.assertIn("paper_news/listing", s.tick(friday))

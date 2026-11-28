@@ -27,7 +27,7 @@ A run (`fetch`, the schedule's and the panel's "Fetch now"):
      expected (`feed.listing_day`) -- the announcement late, or the feed not yet rebuilt -- the run is tried again in
      WAIT_RETRY, until the next announcement's time, when the day is kept as "none" (arXiv announced nothing: a
      holiday).
-  2. Days missed since the app's first (the dashboard not running when they were out, at most CATCHUP_DAYS back): each
+  2. Days missed since the app's first (the platform not running when they were out, at most CATCHUP_DAYS back): each
      read from arXiv's catch-up pages, a category at a time; a day that can't be read is kept as "missed", tried again
      on the next run.
   3. The newest day that came in is told: a notification on each instance (one at a time: a newer one takes its place),
@@ -397,7 +397,7 @@ class PaperNews:
 
     def _agent(self) -> Optional[Tuple[Here, str]]:
         """(instance, channel) of its agent: the one it started, while it is attached to an instance open -- the one it
-        was started in, or another it works with now (the dashboard's: one of a group the agent moved to, which had
+        was started in, or another it works with now (the platform's: one of a group the agent moved to, which had
         its own); None: none."""
         a = self.store.get("agent")
         if not a:
@@ -653,7 +653,7 @@ class PaperNews:
 
     def _look_if_missing(self) -> None:
         """The day's listing not kept, and not looked for in CHECK_EVERY: a run now. The panel asks, as it opens: a run
-        of the app's own that was waiting for the day goes with the dashboard, and the schedule runs at its next time."""
+        of the app's own that was waiting for the day goes with the platform, and the schedule runs at its next time."""
         now = self._clock()
         if self.store.day(feed.listing_day(now)) is not None:
             return

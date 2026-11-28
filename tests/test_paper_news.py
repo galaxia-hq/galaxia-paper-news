@@ -132,7 +132,7 @@ def catchup_url(cat, day):
 
 
 class Host:
-    """The dashboard the backend runs against: galaxia_app's FakeGalaxia, given its setup(galaxia) with the test's arXiv
+    """The platform the backend runs against: galaxia_app's FakeGalaxia, given its setup(galaxia) with the test's arXiv
     and clock, its calls checked against app.toml, with two instances open (in groups g1 and g2) and what the backend
     did read as the tests read it -- `news` (what setup made), `notices`, `told`, `sent` (to its agents, a started
     one's first message too), `started` (instance, name, first message), `agents` (by instance, the channels attached:
@@ -143,7 +143,7 @@ class Host:
         made = []
         self.fake = FakeGalaxia(lambda galaxia: made.append(setup(galaxia, **given)), folder=FOLDER, data=folder)
         self.news: PaperNews = made[0]
-        d = self.fake.dashboard
+        d = self.fake.platform
         self.open = []
         for iid, group in (("a" * 16, "g1"), ("b" * 16, "g2")):     # open already: no `open` handler run
             inst = Instance(id=iid, app="paper_news", gatherer=group, title="Paper news")
@@ -158,14 +158,14 @@ class Host:
             raise Busy("its terminal can't take a message now")
         if self.refuse:
             raise Refused(self.refuse)
-        assert args["channel"] in self.fake.dashboard.attached.get(inst.id, []), args["channel"]
+        assert args["channel"] in self.fake.platform.attached.get(inst.id, []), args["channel"]
         self._sent.append((str(args["channel"]), str(args["text"])))
         return {"channel": args["channel"]}
 
     def _start(self, inst, args, _):
         ch = f"ch{len(self.started) + 1}"
         self.started.append((inst.id, args.get("name"), args["text"]))
-        self.fake.dashboard.attached.setdefault(inst.id, []).append(ch)
+        self.fake.platform.attached.setdefault(inst.id, []).append(ch)
         self._sent.append((ch, args["text"]))
         return ch
 
@@ -183,18 +183,18 @@ class Host:
 
     @property
     def agents(self):
-        return self.fake.dashboard.attached
+        return self.fake.platform.attached
 
     @agents.setter
     def agents(self, by_instance):
-        self.fake.dashboard.attached.clear()
-        self.fake.dashboard.attached.update({i: list(chs) for i, chs in by_instance.items()})
+        self.fake.platform.attached.clear()
+        self.fake.platform.attached.update({i: list(chs) for i, chs in by_instance.items()})
 
     def close_first(self):
         """The first instance's window closed: no longer open."""
         inst = self.open.pop(0)
-        self.fake.dashboard.instances.pop(inst.id, None)
-        self.fake.dashboard.attached.pop(inst.id, None)
+        self.fake.platform.instances.pop(inst.id, None)
+        self.fake.platform.attached.pop(inst.id, None)
 
     def call(self, inst, tool, args, caller) -> ToolResult:
         got = self.fake.tool(inst, tool, args, caller.to_dict())

@@ -1,4 +1,4 @@
-/* The Paper news panel, in the dashboard's colours (the SDK sets its vars on :root): the days kept in a sidebar, and the day
+/* The Paper news panel, in the platform's colours (the SDK sets its vars on :root): the days kept in a sidebar, and the day
 open -- its papers, filtered by category, kind and words. */
 :root {
   --accent: var(--s1);

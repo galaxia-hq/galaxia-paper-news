@@ -6,12 +6,12 @@ is where the user tells the app what they work on, and reads and edits the summa
 the papers they starred; Enter in the find box searches every day kept. The backend tells the panel when anything
 changes; a notification of a day opens it.
 
-A link to a web page (a paper's arXiv page, PDF or HTML, a day's listing on arXiv) opens in the dashboard's Browser app,
+A link to a web page (a paper's arXiv page, PDF or HTML, a day's listing on arXiv) opens in the platform's Browser app,
 not in a browser outside it (`openPage`).
 
 Keys: j / k the next or previous paper, s save it, o open its arXiv page, Enter its abstract in full, / the find box.
 
-It reaches the dashboard through the panel kit (`galaxia`: Galaxia.connect()), and its backend's routes with
+It reaches the platform through the panel kit (`galaxia`: Galaxia.connect()), and its backend's routes with
 galaxia.request (`get`, `post`). */
 (async function () {
   "use strict";
@@ -51,7 +51,7 @@ galaxia.request (`get`, `post`). */
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
 
   // ---------------------------------------------------------------- links
-  // A web page opened in the dashboard's Browser app, by app_kit's open-url intent: in a Browser shown beside this panel
+  // A web page opened in the platform's Browser app, by app_kit's open-url intent: in a Browser shown beside this panel
   // (a new tab of it), else in a new Browser. No app here to take it (no Browser installed): a tab of the browser's own.
   function openPage(url) {
     galaxia.ui.intent("open-url", { data: { url } }).catch(() => window.open(url, "_blank", "noopener"));
@@ -513,7 +513,7 @@ galaxia.request (`get`, `post`). */
     $("set-err").hidden = true;
     const when = S.state?.status?.schedule || [];
     $("set-when").textContent = "arXiv announces new papers Sunday to Thursday at 8 PM New York time. The app fetches them "
-      + (when.length ? `${when.join("; ")}` : "each weekday") + ", and catches up on days missed while the dashboard was off.";
+      + (when.length ? `${when.join("; ")}` : "each weekday") + ", and catches up on days missed while the platform was off.";
     $("sheet").hidden = false;
     $("gear").setAttribute("aria-expanded", "true");
     $("set-cats").focus();

@@ -1,7 +1,7 @@
 # Paper news' tests, against Galaxia checked out from its repository (Galaxia's application_layer/testing/README.md):
 # its Python tests (tests/, unittest), its backend checked against the protocol (galaxia_app's conformance), its panel
 # linted (application_layer.testing.lint_panels), and
-# its browser tests in Chromium, Firefox and WebKit on a dashboard of Galaxia's test home with this app installed
+# its browser tests in Chromium, Firefox and WebKit on a platform of Galaxia's test home with this app installed
 # (playwright.config.ts).
 #
 # Galaxia's repository is private: the run checks it out with a read-only deploy key, this repository's secret
@@ -84,11 +84,11 @@ jobs:
         run: |
           printf '%s\n' "$KEY" > "$RUNNER_TEMP/ag_key" && chmod 600 "$RUNNER_TEMP/ag_key"
           ssh-keyscan github.com > "$RUNNER_TEMP/ag_known_hosts" 2>/dev/null
-      - name: Galaxia installed, with the dashboard's dependencies (and ag, at Galaxia's tag of it)
+      - name: Galaxia installed, with the platform's dependencies (and ag, at Galaxia's tag of it)
         env:
           GIT_SSH_COMMAND: "ssh -i ${{ runner.temp }}/ag_key -o IdentitiesOnly=yes -o UserKnownHostsFile=${{ runner.temp }}/ag_known_hosts"
-        run: pip install -e "../galaxia[dashboard]"
-      - name: Build the dashboard's page (its tests serve it)
+        run: pip install -e "../galaxia[platform]"
+      - name: Build the platform's page (its tests serve it)
         run: python -m application_layer.server.page_build
       - name: This app, installed (its dependencies with it)
         run: pip install -e .
