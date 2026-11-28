@@ -26,7 +26,7 @@ from datetime import date, datetime, timedelta
 from typing import Iterable, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-USER_AGENT = "ag-paper-news/1 (the ag dashboard's Paper news app; a few requests a day)"
+USER_AGENT = "ag-paper-news/1 (Galaxia's Paper news app; a few requests a day)"
 RSS = "https://rss.arxiv.org/rss/{categories}"
 CATCHUP = "https://arxiv.org/catchup/{category}/{day}?abs=True"
 ABS, PDF, HTML_URL = "https://arxiv.org/abs/{id}", "https://arxiv.org/pdf/{id}", "https://arxiv.org/html/{id}"
