@@ -25,24 +25,24 @@ pnpm through corepack):
 
 ```sh
 python3 -m venv .venv && . .venv/bin/activate
-pip install "galaxia[platform] @ git+https://github.com/szeighami/Galaxia"   # or: pip install -e "../Galaxia[platform]"
+pip install "galaxia @ git+https://github.com/szeighami/Galaxia"   # or: pip install -e ../Galaxia
 pip install -e .
 corepack pnpm install --frozen-lockfile
 corepack pnpm exec playwright install chromium firefox webkit
 ```
 
 Galaxia installed with `-e` from a checkout builds its platform's page when the platform first starts; build it once
-before the browser tests: `python -m application_layer.server.page_build`. To try the app in a platform of your
+before the browser tests: `node build.mjs` in the Galaxia checkout. To try the app in a platform of your
 own, add the folder holding this one to `GALAXIA_APPS_PATH` and restart the platform.
 
 ## Test
 
-With the venv active (Galaxia's `application_layer/testing/README.md` says how each works):
+With the venv active (Galaxia's `galaxia/testing/README.md` says how each works):
 
 ```sh
 python -m unittest discover -s tests                                                # its Python tests
 python -m galaxia_app.conformance --app . -- python -m galaxia_paper_news.backend   # its backend against the protocol
-python -m application_layer.testing.lint_panels                                     # its panel, linted
+python -m galaxia.testing.lint_panels                                               # its panel, linted
 corepack pnpm e2e                                                                   # its browser tests: Chromium, Firefox, WebKit
 ```
 

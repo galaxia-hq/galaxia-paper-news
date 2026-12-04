@@ -38,7 +38,7 @@ galaxia.request (`get`, `post`). */
   // its backend's routes (backend.py): `path` with a query of its own after "?", if any; a refusal, an Error saying why
   const get = (path) => galaxia.request(path);
   const post = (path, body) => galaxia.request(path, body || {});
-  function el(...a) { return window.agKit.el(...a); }   // the panels' kit (application_layer/app_kit/js/kit.js)
+  function el(...a) { return window.agKit.el(...a); }   // the panels' kit (frontend/packages/kit/src/kit.js)
   const dateOf = (day) => { const [y, m, d] = day.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)); };
   const dayShort = (day) => dateOf(day).toLocaleDateString(undefined, { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
   const dayLong = (day) => dateOf(day).toLocaleDateString(undefined, { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });

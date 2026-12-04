@@ -1,4 +1,4 @@
-"""Paper news against a real platform (application_layer.testing), its backend a process of its own on arXiv's pages
+"""Paper news against a real platform (galaxia.testing), its backend a process of its own on arXiv's pages
 from a file (PAPER_NEWS_ARXIV: feed.canned) and the test home's clock (GALAXIA_CLOCK_BEHIND): opened with no panel, it
 fetches the day's listing, keeps it and notifies the user; its schedule, run by the platform, does its work in its
 process with no panel open; its tools answer through the platform."""
@@ -8,7 +8,7 @@ import time
 import unittest
 import unittest.mock
 
-from application_layer.testing import NOW, Platform, HomeBase, until
+from galaxia.testing import NOW, Platform, HomeBase, until
 from galaxia_app.app import CLOCK_ENV
 
 from galaxia_paper_news.backend import FAKE_ENV

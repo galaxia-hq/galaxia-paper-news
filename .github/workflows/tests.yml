@@ -1,6 +1,6 @@
-# Paper news' tests, against Galaxia checked out from its repository (Galaxia's application_layer/testing/README.md):
+# Paper news' tests, against Galaxia checked out from its repository (Galaxia's galaxia/testing/README.md):
 # its Python tests (tests/, unittest), its backend checked against the protocol (galaxia_app's conformance), its panel
-# linted (application_layer.testing.lint_panels), and
+# linted (galaxia.testing.lint_panels), and
 # its browser tests in Chromium, Firefox and WebKit on a platform of Galaxia's test home with this app installed
 # (playwright.config.ts).
 #
@@ -72,10 +72,11 @@ jobs:
         with:
           node-version: "22"
       - run: corepack enable
-      - name: Galaxia installed, with the platform's dependencies (ag and harness_kit with it)
-        run: pip install -e "../galaxia[platform]"
-      - name: Build the platform's page (its tests serve it)
-        run: python -m application_layer.server.page_build
+      - name: Galaxia installed (its agent layer, its test harness and galaxia_app with it)
+        run: pip install -e ../galaxia
+      - name: Build Galaxia's platform, its page and its shipped apps (its tests serve them)
+        working-directory: galaxia
+        run: node build.mjs # its workspace's packages installed from its lockfile first, then built
       - name: This app, installed (its dependencies with it)
         run: pip install -e .
       - name: Its Node packages, from its lockfile
@@ -86,7 +87,7 @@ jobs:
       - name: Its backend checked against the protocol
         run: python -m galaxia_app.conformance --app . -- python -m galaxia_paper_news.backend
       - name: Its panel linted (Galaxia's panel lint)
-        run: python -m application_layer.testing.lint_panels
+        run: python -m galaxia.testing.lint_panels
       - name: Its browser tests
         env:
           GALAXIA_PYTHON: python
