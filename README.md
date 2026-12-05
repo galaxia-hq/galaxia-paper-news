@@ -5,7 +5,7 @@ categories (cs.AI and cs.DB unless you change them), fetched on a schedule just 
 missed caught up, and shown in its panel. Its own agent picks the papers related to your research and you are told of
 those; agents attached to it read the listings.
 
-An app of [Galaxia](https://github.com/szeighami/Galaxia) (`app.toml`: what it is, its tools, what it may do). Its
+An app of [Galaxia](https://github.com/galaxia-hq/Galaxia) (`app.toml`: what it is, its tools, what it may do). Its
 backend is the Python package `galaxia_paper_news` (`python -m galaxia_paper_news.backend`), its panel `panel/`.
 
 ## Install
@@ -13,7 +13,7 @@ backend is the Python package `galaxia_paper_news` (`python -m galaxia_paper_new
 From Galaxia's Apps page, or:
 
 ```sh
-galaxia apps install https://github.com/szeighami/galaxia-paper-news
+galaxia apps install https://github.com/galaxia-hq/galaxia-paper-news
 ```
 
 Galaxia shows what the app may do and asks before it installs it.
@@ -25,7 +25,7 @@ pnpm through corepack):
 
 ```sh
 python3 -m venv .venv && . .venv/bin/activate
-pip install "galaxia @ git+https://github.com/szeighami/Galaxia"   # or: pip install -e ../Galaxia
+pip install "galaxia @ git+https://github.com/galaxia-hq/Galaxia"   # or: pip install -e ../Galaxia
 pip install -e .
 corepack pnpm install --frozen-lockfile
 corepack pnpm exec playwright install chromium firefox webkit
@@ -54,7 +54,7 @@ corepack pnpm e2e                                                               
 Galaxia branch if given). Galaxia's repository is private, so CI checks it out with a deploy key:
 
 1. `ssh-keygen -t ed25519 -N "" -C galaxia-paper-news-ci -f galaxia_deploy_key`
-2. In szeighami/Galaxia, Settings > Deploy keys: add `galaxia_deploy_key.pub`, read-only.
+2. In galaxia-hq/Galaxia, Settings > Deploy keys: add `galaxia_deploy_key.pub`, read-only.
 3. Here, Settings > Secrets and variables > Actions: a secret `GALAXIA_DEPLOY_KEY` holding `galaxia_deploy_key` (the
    private key). Then delete both files.
 
