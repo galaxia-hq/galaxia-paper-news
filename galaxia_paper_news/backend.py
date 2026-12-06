@@ -231,7 +231,7 @@ class PaperNews:
         self._run = threading.Lock()                      # one run at a time
         self._state = threading.Lock()
         self._again: Optional[threading.Timer] = None      # a run of its own tried again (not the schedule's)
-        self._outbox: List[list] = []                      # messages to its agent not taken yet: [text, tries, key]
+        self._outbox: List[list] = []                      # messages to its agent not taken yet: [text, tries, key, said]
         self._outbox_timer: Optional[threading.Timer] = None
         self._stopped = False
         self.status = {"fetching": False, "waiting": None, "error": None, "checked": None}
@@ -406,14 +406,16 @@ class PaperNews:
         inst = next((i for i in found if i.instance.id == a.get("instance")), found[0] if found else None)
         return (inst, a["channel"]) if inst is not None else None
 
-    def _tell_agent(self, text: str, instance: Optional[Here] = None, key: Optional[str] = None) -> bool:
+    def _tell_agent(self, text: str, instance: Optional[Here] = None, key: Optional[str] = None,
+                    said: Optional[dict] = None) -> bool:
         """`text` to its agent -- one started with it, in `instance` (else the first open), if it has none. A terminal
         that can't take it now (agents.send refused): kept, sent again later -- in place of one of the same `key` kept.
-        -> whether it went, or waits to."""
+        `said` (1.11): what it is, {kind, fields} of the app's [[messages]] (a new agent's first message says none:
+        agents.start takes no kind). -> whether it went, or waits to."""
         got = self._agent()
         try:
             if got is not None:
-                got[0].agents.send(got[1], text)
+                got[0].agents.send(got[1], text, **(said or {}))
                 return True
             inst = instance or next(iter(self.instances()), None)
             if inst is None:
@@ -423,15 +425,15 @@ class PaperNews:
             self.tell_panels({"news": "agent"})
             return True
         except Busy:                                         # its terminal can't take it now: sent again later
-            self._later(text, key)
+            self._later(text, key, said)
             return True
         except GalaxiaError as exc:                          # refused (the agent gone, say): said, not sent again
             self._set(error=f"couldn't reach the Paper news agent: {exc}")
             return False
 
-    def _later(self, text: str, key: Optional[str] = None) -> None:
+    def _later(self, text: str, key: Optional[str] = None, said: Optional[dict] = None) -> None:
         with self._state:
-            self._outbox = [m for m in self._outbox if key is None or m[2] != key] + [[text, 0, key]]
+            self._outbox = [m for m in self._outbox if key is None or m[2] != key] + [[text, 0, key, said]]
             if self._outbox_timer is None and not self._stopped:
                 self._outbox_timer = threading.Timer(SEND_RETRY, self._send_later)
                 self._outbox_timer.daemon = True
@@ -441,18 +443,18 @@ class PaperNews:
         with self._state:
             self._outbox_timer = None
             waiting, self._outbox = self._outbox, []
-        for text, tries, key in waiting:
+        for text, tries, key, said in waiting:
             got = self._agent()
             try:
                 if got is None:
-                    self._tell_agent(text, key=key)
+                    self._tell_agent(text, key=key, said=said)
                 else:
-                    got[0].agents.send(got[1], text)
+                    got[0].agents.send(got[1], text, **(said or {}))
             except Busy:
                 if tries + 1 < SEND_TRIES:
                     with self._state:
                         if key is None or all(m[2] != key for m in self._outbox):    # not one newer of it, meanwhile
-                            self._outbox.append([text, tries + 1, key])
+                            self._outbox.append([text, tries + 1, key, said])
             except GalaxiaError as exc:                      # refused otherwise: said, not sent again
                 self._set(error=f"couldn't reach the Paper news agent: {exc}")
         with self._state:
@@ -476,7 +478,8 @@ class PaperNews:
                                     feedback, why)
         self.store.put("summarizing", {"at": self._clock(), "why": why, "feedback_seq": self.store.feedback_seq()})
         self.tell_panels({"news": "interests"})
-        if not self._tell_agent(text, instance):
+        said = {"kind": "summarize", "fields": {"what": it.summarize_head(why, len(feedback))}}
+        if not self._tell_agent(text, instance, said=said):
             self.store.put("summarizing", None)
             raise Gone("the Paper news agent couldn't be reached" + (f": {self.status['error']}"
                                                                    if self.status.get("error") else ""))
@@ -497,8 +500,9 @@ class PaperNews:
         self.store.asked(day, self._clock())
         if not again:
             self.store.put("asks", {"day": day, "asks": 1, "taken": 0})
+        said = {"kind": "pick", "fields": {"day": _said(day), "count": len(papers), "categories": ", ".join(info["categories"])}}
         return self._tell_agent(it.judge_message(_said(day), day, info["categories"], prof["fields"], papers), instance,
-                                key=f"judge:{day}")
+                                key=f"judge:{day}", said=said)
 
     def _ask_again(self) -> None:
         """The newest day's ask to pick, not answered: asked again (module doc) -- STALE after it, its agent idle as long,

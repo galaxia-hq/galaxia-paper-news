@@ -133,13 +133,19 @@ def inputs_text(inputs: dict) -> str:
     return "\n".join(rows)
 
 
+def summarize_head(why: str, feedback: int) -> str:
+    """What the agent is asked to write the summary for (`why`: "first", "inputs", "feedback" -- `feedback`, how many of
+    the user's): the ask's own words, and (1.11) its notice's line in Chat."""
+    return {"first": "write a summary of the user's research interests",
+            "inputs": "write the summary of the user's interests again: they changed what they told the app",
+            "feedback": f"update the summary of the user's interests from their last {feedback} feedback"}[why]
+
+
 def summarize_message(inputs: dict, profile: Optional[dict], edited: Iterable[str], feedback: List[dict],
                       why: str) -> str:
     """The agent asked to write the summary (`profile`, the one there is, if any; `edited`, its fields the user wrote
     themselves; `feedback`, the user's since it was written, each {verdict, title, id, picked, why})."""
-    head = {"first": "write a summary of the user's research interests",
-            "inputs": "write the summary of the user's interests again: they changed what they told the app",
-            "feedback": f"update the summary of the user's interests from their last {len(feedback)} feedback"}[why]
+    head = summarize_head(why, len(feedback))
     parts = [f"{ASKED}Your interests: {head})",
              "",
              "The Paper news app shows the user each weekday's new arXiv papers in their categories, and you pick the "

@@ -150,6 +150,7 @@ class Host:
             d.instances[iid], d.attached[iid] = inst, []
             self.open.append(inst)
         self.started, self.busy, self.refuse, self._sent = [], False, "", []
+        self.said = []                                           # (1.11) what each message sent is: (kind, fields)
         d._agents_send = self._send
         d._agents_start = self._start
 
@@ -160,6 +161,7 @@ class Host:
             raise Refused(self.refuse)
         assert args["channel"] in self.fake.platform.attached.get(inst.id, []), args["channel"]
         self._sent.append((str(args["channel"]), str(args["text"])))
+        self.said.append((args.get("kind"), args.get("fields")))
         return {"channel": args["channel"]}
 
     def _start(self, inst, args, _):
@@ -516,6 +518,8 @@ class AgentTest(AppBase):
         self.assertIn("[2611.10001] Learned Indexes for Joins (cs.DB; cs.LG)", judge)
         self.assertNotIn("An Older Paper", judge)                 # updated ones not asked about
         self.assertIn('day "2026-11-10"', judge)
+        # (1.11) the app's own ask, not the user's words: what Chat and the list say of it
+        self.assertEqual(self.host.said[-1], ("pick", {"day": "Tue, Nov 10", "count": 3, "categories": "cs.AI, cs.DB"}))
         self.assertIsNotNone(self.news.store.judged("2026-11-10")["asked_at"])
         # it picks: saved, the user notified of them
         got = self.agent_call("relevant", day="2026-11-10", picks=[
@@ -588,6 +592,8 @@ class AgentTest(AppBase):
         text = self.host.sent[-1][1]
         self.assertTrue(text.startswith("(Paper news · Your interests: update the summary of the user's interests from their "
                                         "last 20 feedback)"))
+        self.assertEqual(self.host.said[-1], ("summarize", {"what": "update the summary of the user's interests from their "
+                                                                    "last 20 feedback"}))
         self.assertIn("- not relevant: [2611.20000] Paper number 0 (you picked it: Close to it.)", text)
         self.assertIn("- relevant: [2611.20001] Paper number 1 (you hadn't picked it)", text)
         self.assertIn("The user wrote these fields themselves: Keywords.", text)

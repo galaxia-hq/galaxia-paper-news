@@ -10,7 +10,7 @@ description = "new arXiv papers each weekday, with picks for your research"
 instances = "one"
 access = "task"
 mark = "mark.svg"
-galaxia = "1.2"
+galaxia = "1.11"
 instructions = """Paper news is the user's daily listing of new arXiv papers in their categories, fetched each weekday
 and shown in the platform's Paper news panel. paper_news_list gives a day's papers, one line each (id, categories, title,
 authors): the latest day by default, or `day` (YYYY-MM-DD, or "saved": the papers the user saved), narrowed by
@@ -41,6 +41,19 @@ entry = "panel/index.html"
 when = "(Paper news · "
 pattern = '^(?=\(Paper news · [^:)\n]*: ([^)\n]*)\))\(Paper news · ([^:)\n]*):'
 otherwise = "From Paper news"
+
+# (1.11) What its messages to its own agent are, as Chat and the list say them: its own asks, never the user's words --
+# a summary of the user's interests to write, a day's papers to pick from. [asked] above reads a message stored before,
+# and the first one the agent is started with (agents.start says no kind yet).
+[[messages]]
+kind = "summarize"
+shape = "notice"
+line = "Your interests: {what}"
+
+[[messages]]
+kind = "pick"
+shape = "notice"
+line = "{day}: pick the papers related to you, of {count} new in {categories}"
 
 [capabilities]
 notify = true
