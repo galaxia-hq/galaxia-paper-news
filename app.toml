@@ -34,6 +34,7 @@ about = "A day's listing: YYYY-MM-DD."
 # (1.17) Its own agent, made by the platform as an instance opens (Galaxia's DESIGN.md step 44), named "Paper news":
 # started once Paper news messages it -- the summary of the user's interests, each day's picks. Every agent of the
 # group may use Paper news; none is added to it.
+# Paper news knows it by agents.list's `own` (Galaxia 1.18); on 1.17, by its name, else as the one agent attached.
 [[agents]]
 name = "{app}"
 

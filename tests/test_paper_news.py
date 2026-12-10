@@ -771,15 +771,23 @@ class AgentTest(AppBase):
 
 class OwnAgentTest(AppBase):
     """(1.17, Galaxia's DESIGN.md step 44) Which agent it asks: the one kept, where it is attached still; else the
-    instance's own (made with it, named "Paper news"; renamed, its one attached agent); else one started. A kept one
-    that is gone (discarded: attached to no instance) is never sent to."""
+    instance's own (made with it: 1.18, the one agents.list says is its own; on an older Galaxia, the one named "Paper
+    news", else its one attached agent); else one started. A kept one that is gone (discarded: attached to no instance)
+    is never sent to."""
 
     A = "a" * 16
 
     def own(self, channel, name="Paper news"):
-        """`channel` the first instance's own agent, as the platform makes it: attached, named."""
+        """`channel` the first instance's own agent, as the platform makes it: attached, named, its own."""
         self.host.fake.platform.states[channel] = {"name": name}
         self.host.fake.platform.attached[self.A].append(channel)
+        self.host.fake.platform.own.setdefault(self.A, []).append(channel)
+
+    def older_galaxia(self):
+        """A Galaxia before 1.18: its agents.list says no `own`."""
+        listed = self.host.fake.platform._agents_list
+        self.host.fake.platform._agents_list = lambda inst, args, incoming: [
+            {k: v for k, v in r.items() if k != "own"} for r in listed(inst, args, incoming)]
 
     def ask(self):
         return self.news._tell_agent("(Paper news · test: say hi)")
@@ -814,11 +822,41 @@ class OwnAgentTest(AppBase):
         self.assertEqual([c for c, _ in self.host.sent], ["own-1"])
 
     def test_its_own_agent_renamed_is_still_the_one_asked(self):
+        """(1.18) Renamed by the user, another agent attached beside it: the one agents.list says is its own."""
+        self.host.fake.platform.attached[self.A].append("c-other")
         self.own("own-1", name="arXiv reader")
         self.assertTrue(self.ask())
         self.assertEqual(self.host.started, [])
         self.assertEqual([c for c, _ in self.host.sent], ["own-1"])
         self.assertEqual(self.news.store.get("agent")["channel"], "own-1")
+
+    def test_an_agent_not_its_own_is_never_taken_for_it_whatever_its_name(self):
+        """(1.18) The instance's one attached agent, named "Paper news" but not its own: never sent to; one started."""
+        self.host.fake.platform.states["c-other"] = {"name": "Paper news"}
+        self.host.fake.platform.attached[self.A].append("c-other")
+        self.assertTrue(self.ask())
+        ((inst, name, _),) = self.host.started
+        self.assertEqual((inst, name), (self.A, "Paper news"))
+        self.assertNotIn("c-other", [c for c, _ in self.host.sent])
+
+    def test_on_an_older_galaxia_the_one_named_paper_news_is_its_own(self):
+        """(1.17: no `own`) The attached agent named "Paper news" taken, another attached beside it not."""
+        self.older_galaxia()
+        self.own("own-1")
+        self.host.fake.platform.attached[self.A].append("c-other")
+        self.assertTrue(self.ask())
+        self.assertEqual(self.host.started, [])
+        self.assertEqual([c for c, _ in self.host.sent], ["own-1"])
+
+    def test_on_an_older_galaxia_its_own_renamed_is_the_lone_one(self):
+        """(1.17: no `own`) Renamed by the user: the instance's one attached agent taken, asked, kept."""
+        self.older_galaxia()
+        self.own("own-1", name="arXiv reader")
+        self.assertTrue(self.ask())
+        self.assertEqual(self.host.started, [])
+        self.assertEqual([c for c, _ in self.host.sent], ["own-1"])
+        self.assertEqual(self.news.store.get("agent")["channel"], "own-1")
+
 
 class ManifestTest(unittest.TestCase):
     def test_it_loads_with_its_schedule_and_tools(self):

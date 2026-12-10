@@ -410,14 +410,21 @@ class PaperNews:
         return self._own()
 
     def _own(self) -> Optional[Tuple[Here, str]]:
-        """(1.17) The agent the platform made with an instance ([[agents]], attached to it): the one named AGENT_NAME;
-        else -- renamed by the user -- an instance's one attached agent (since Galaxia's step 44 an app's own agents
-        alone are attached). Kept as its agent from now on -> it and its instance; None: no instance has one."""
+        """The agent the platform made with an instance ([[agents]], attached to it): (1.18) the one agents.list says
+        is its own (`own`) -- an instance whose rows say `own` and none true has none, whatever their names; on an older
+        Galaxia (1.17), which says no `own`, the one named AGENT_NAME, else -- renamed by the user -- an instance's one
+        attached agent (since Galaxia's step 44 an app's own agents alone are attached). Kept as its agent from now on
+        -> it and its instance; None: no instance has one."""
         listed = []
         for i in self.instances():
             try:
                 rows = [r for r in i.agents.list() if r.get("channel")]
             except GalaxiaError:
+                continue
+            if any("own" in r for r in rows):                       # (1.18) the platform says which are its own
+                own = next((r for r in rows if r.get("own")), None)
+                if own is not None:
+                    return self._keep_agent(i, str(own["channel"]))
                 continue
             listed.append((i, rows))
             for r in rows:
