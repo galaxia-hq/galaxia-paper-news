@@ -768,6 +768,58 @@ class AgentTest(AppBase):
         self.assertIn("no summary of your interests yet", got["message"])
 
 
+
+class OwnAgentTest(AppBase):
+    """(1.17, Galaxia's DESIGN.md step 44) Which agent it asks: the one kept, where it is attached still; else the
+    instance's own (made with it, named "Paper news"; renamed, its one attached agent); else one started. A kept one
+    that is gone (discarded: attached to no instance) is never sent to."""
+
+    A = "a" * 16
+
+    def own(self, channel, name="Paper news"):
+        """`channel` the first instance's own agent, as the platform makes it: attached, named."""
+        self.host.fake.platform.states[channel] = {"name": name}
+        self.host.fake.platform.attached[self.A].append(channel)
+
+    def ask(self):
+        return self.news._tell_agent("(Paper news · test: say hi)")
+
+    def test_an_instance_from_before_keeps_the_agent_it_started(self):
+        self.host.fake.platform.attached[self.A].append("ch-before")
+        self.news.store.put("agent", {"instance": self.A, "gatherer": "g1", "channel": "ch-before"})
+        self.assertTrue(self.ask())
+        self.assertEqual(self.host.started, [])
+        self.assertEqual([c for c, _ in self.host.sent], ["ch-before"])
+
+    def test_one_kept_that_is_gone_gives_way_to_the_instances_own(self):
+        self.news.store.put("agent", {"instance": self.A, "gatherer": "g1", "channel": "gone"})
+        self.own("own-1")
+        self.assertTrue(self.ask())
+        self.assertEqual(self.host.started, [])
+        self.assertEqual([c for c, _ in self.host.sent], ["own-1"])
+        self.assertEqual(self.news.store.get("agent")["channel"], "own-1")
+
+    def test_one_kept_that_is_gone_and_no_own_one_starts_one(self):
+        self.news.store.put("agent", {"instance": self.A, "gatherer": "g1", "channel": "gone"})
+        self.assertTrue(self.ask())
+        ((inst, name, _),) = self.host.started
+        self.assertEqual((inst, name), (self.A, "Paper news"))
+        self.assertNotIn("gone", [c for c, _ in self.host.sent])
+
+    def test_a_new_instances_own_agent_is_asked_not_one_started(self):
+        self.own("own-1")
+        self.host.fake.platform.attached[self.A].append("c-other")           # another attached: not taken for it
+        self.assertTrue(self.ask())
+        self.assertEqual(self.host.started, [])
+        self.assertEqual([c for c, _ in self.host.sent], ["own-1"])
+
+    def test_its_own_agent_renamed_is_still_the_one_asked(self):
+        self.own("own-1", name="arXiv reader")
+        self.assertTrue(self.ask())
+        self.assertEqual(self.host.started, [])
+        self.assertEqual([c for c, _ in self.host.sent], ["own-1"])
+        self.assertEqual(self.news.store.get("agent")["channel"], "own-1")
+
 class ManifestTest(unittest.TestCase):
     def test_it_loads_with_its_schedule_and_tools(self):
         m = load(FOLDER)
@@ -783,7 +835,8 @@ class ManifestTest(unittest.TestCase):
     def test_its_messages_are_its_own_work_each_turn_standing_alone(self):
         # (1.16) never shown to the group's other agents; once a turn is over, its agent keeps the line and its answer
         m = load(FOLDER)
-        self.assertEqual(m.galaxia, "1.16")
+        self.assertEqual(m.galaxia, "1.17")
+        self.assertEqual([a.name for a in m.agents], ["{app}"])      # (1.17) its own agent, made with each instance
         self.assertEqual([(x.kind, x.shape, x.by_user, x.shared, x.kept) for x in m.messages],
                          [("summarize", "notice", False, "none", "line"), ("pick", "notice", False, "none", "line")])
         self.assertTrue(m.capabilities.message_agents)

@@ -2,12 +2,13 @@
 folder) -- `setup(galaxia)` registers what it answers on the `galaxia` object (connect()'s, or a test's FakeGalaxia's),
 then `galaxia.run()` serves it. Each weekday's listing of the user's arXiv categories, fetched by its schedule just
 after arXiv's feed takes it (feed.py), kept (store.py); its own agent picks the papers related to the user's research
-(interests.py), and the user is told what is for them. Agents attached to it read the listings with its tools.
+(interests.py), and the user is told what is for them. Every agent of its group reads the listings with its tools.
 
 What the user is interested in, and the agent:
   - The user tells the app what they work on (`interests`: their profile's address, keywords, topics, papers they want
-    related work on, their own words). The app asks its agent -- an actor of its own, started with that first message
-    if it has none (agents.start), named "Paper news" -- to write a structured summary of it (interests.FIELDS), which
+    related work on, their own words). The app asks its agent -- its own, made with its instance (1.17's [[agents]],
+    named "Paper news"; an instance from before with none: started with that first message, agents.start) -- to write
+    a structured summary of it (interests.FIELDS), which
     the agent saves with paper_news_profile. The user can edit any field; the fields they wrote are kept as theirs.
   - Each day that comes in, the agent is sent the summary and the day's papers (titles, abstracts) and saves the ones
     relevant to the user with paper_news_relevant: each with a score and why. The user is notified of those, and the panel
@@ -396,15 +397,41 @@ class PaperNews:
     # -- its agent
 
     def _agent(self) -> Optional[Tuple[Here, str]]:
-        """(instance, channel) of its agent: the one it started, while it is attached to an instance open -- the one it
-        was started in, or another it works with now (the platform's: one of a group the agent moved to, which had
-        its own); None: none."""
+        """(instance, channel) of its agent: the one kept ("agent"), while it is attached to an instance open -- the
+        one it was kept in, or another it works with now (the platform's: one of a group the agent moved to, which had
+        its own); else -- none kept, or the one kept gone (discarded: attached to no instance, never sent to) -- the
+        instance's own (`_own`). None: neither."""
         a = self.store.get("agent")
-        if not a:
-            return None
-        found = [i for i in self.instances() if a.get("channel") in i.agents.attached()]
-        inst = next((i for i in found if i.instance.id == a.get("instance")), found[0] if found else None)
-        return (inst, a["channel"]) if inst is not None else None
+        if a:
+            found = [i for i in self.instances() if a.get("channel") in i.agents.attached()]
+            inst = next((i for i in found if i.instance.id == a.get("instance")), found[0] if found else None)
+            if inst is not None:
+                return inst, a["channel"]
+        return self._own()
+
+    def _own(self) -> Optional[Tuple[Here, str]]:
+        """(1.17) The agent the platform made with an instance ([[agents]], attached to it): the one named AGENT_NAME;
+        else -- renamed by the user -- an instance's one attached agent (since Galaxia's step 44 an app's own agents
+        alone are attached). Kept as its agent from now on -> it and its instance; None: no instance has one."""
+        listed = []
+        for i in self.instances():
+            try:
+                rows = [r for r in i.agents.list() if r.get("channel")]
+            except GalaxiaError:
+                continue
+            listed.append((i, rows))
+            for r in rows:
+                name = r.get("name")
+                name = name.get("text") if isinstance(name, dict) else name
+                if name == AGENT_NAME:
+                    return self._keep_agent(i, str(r["channel"]))
+        lone = next(((i, rows[0]) for i, rows in listed if len(rows) == 1), None)
+        return self._keep_agent(lone[0], str(lone[1]["channel"])) if lone else None
+
+    def _keep_agent(self, inst: Here, channel: str) -> Tuple[Here, str]:
+        """`channel` kept as its agent ("agent"), with the instance it is attached to."""
+        self.store.put("agent", {"instance": inst.instance.id, "gatherer": inst.instance.gatherer, "channel": channel})
+        return inst, channel
 
     def _tell_agent(self, text: str, instance: Optional[Here] = None, key: Optional[str] = None,
                     said: Optional[dict] = None) -> bool:
@@ -420,6 +447,7 @@ class PaperNews:
             inst = instance or next(iter(self.instances()), None)
             if inst is None:
                 return False                                 # open nowhere: no one to tell
+            # (an instance with no agent of its own: one opened before Galaxia's step 44, 1.17's [[agents]])
             ch = inst.agents.start(text, name=AGENT_NAME, **(said or {}))
             self.store.put("agent", {"instance": inst.instance.id, "gatherer": inst.instance.gatherer, "channel": ch})
             self.tell_panels({"news": "agent"})

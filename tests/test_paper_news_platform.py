@@ -64,5 +64,16 @@ class PlatformTest(HomeBase):
                         self.notices(inst))                                                  # of the same key
 
 
+    def test_its_own_agent_made_as_it_opens_is_the_one_asked(self):
+        """(1.17, Galaxia's DESIGN.md step 44) A new instance's own agent, made as it opens -- named "Paper news",
+        attached to it -- the one asked to write the summary of the user's interests; no other agent started."""
+        inst = self.d.open("paper_news", "g")
+        (own,) = self.d.agents_of(inst)
+        status, got, _ = self.d.app_ask("paper_news", inst, "POST", "interests",
+                                        {"keywords": "learned indexes", "notes": "Systems papers."})
+        self.assertLess(status, 400, got)
+        self.assertTrue(until(lambda: self.d.app_get("paper_news", inst, "state")["interests"]["agent"] == own, 10))
+        self.assertEqual(self.d.agents_of(inst), [own])               # no other agent started for it
+
 if __name__ == "__main__":
     unittest.main()

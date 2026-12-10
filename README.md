@@ -3,7 +3,7 @@
 New arXiv papers each weekday, with picks for your research: each weekday's arXiv listing of your
 categories (cs.AI and cs.DB unless you change them), fetched on a schedule just after arXiv's feed has it, days
 missed caught up, and shown in its panel. Its own agent picks the papers related to your research and you are told of
-those; agents attached to it read the listings.
+those (its agent made with it, named "Paper news"); every agent of its group reads the listings.
 
 An app of [Galaxia](https://github.com/galaxia-hq/Galaxia) (`app.toml`: what it is, its tools, what it may do). Its
 backend is the Python package `galaxia_paper_news` (`python -m galaxia_paper_news.backend`), its panel `panel/`.

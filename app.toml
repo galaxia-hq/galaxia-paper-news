@@ -1,8 +1,8 @@
 # Paper news: each weekday's arXiv listing of the user's categories (cs.AI and cs.DB unless they change them), fetched
 # on a schedule just after arXiv's feed takes it -- and days missed caught up -- kept in the app's data folder
 # (galaxia_paper_news/backend.py, a plain program written with galaxia_app: a Python package, pyproject.toml), shown in
-# its panel; its own agent picks the papers related to the user's research, and the user is told of those. Agents
-# attached to it read the listings.
+# its panel; its own agent picks the papers related to the user's research, and the user is told of those. Every
+# agent of its group reads the listings.
 name = "paper_news"
 label = "Paper news"
 version = "1"
@@ -10,7 +10,7 @@ description = "new arXiv papers each weekday, with picks for your research"
 instances = "one"
 access = "task"
 mark = "mark.svg"
-galaxia = "1.16"
+galaxia = "1.17"
 instructions = """Paper news is the user's daily listing of new arXiv papers in their categories, fetched each weekday
 and shown in the platform's Paper news panel. paper_news_list gives a day's papers, one line each (id, categories, title,
 authors): the latest day by default, or `day` (YYYY-MM-DD, or "saved": the papers the user saved), narrowed by
@@ -30,6 +30,12 @@ about = "A paper: its arXiv id, as paper_news_list shows it. It opens in the lis
 [[links]]
 form = "day/<day>"
 about = "A day's listing: YYYY-MM-DD."
+
+# (1.17) Its own agent, made by the platform as an instance opens (Galaxia's DESIGN.md step 44), named "Paper news":
+# started once Paper news messages it -- the summary of the user's interests, each day's picks. Every agent of the
+# group may use Paper news; none is added to it.
+[[agents]]
+name = "{app}"
 
 [backend]
 command = ["python", "-m", "galaxia_paper_news.backend"]
