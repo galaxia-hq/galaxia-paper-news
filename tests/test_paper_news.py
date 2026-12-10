@@ -151,6 +151,7 @@ class Host:
             self.open.append(inst)
         self.started, self.busy, self.refuse, self._sent = [], False, "", []
         self.said = []                                           # (1.11) what each message sent is: (kind, fields)
+                                                                 # -- a started agent's first message too (1.16)
         d._agents_send = self._send
         d._agents_start = self._start
 
@@ -169,6 +170,7 @@ class Host:
         self.started.append((inst.id, args.get("name"), args["text"]))
         self.fake.platform.attached.setdefault(inst.id, []).append(ch)
         self._sent.append((ch, args["text"]))
+        self.said.append((args.get("kind"), args.get("fields")))
         return ch
 
     @property
@@ -504,6 +506,8 @@ class AgentTest(AppBase):
         self.assertIn("- Their profile: https://scholar.google.com/citations?user=abc", text)
         self.assertIn("  - 2611.10001", text)
         self.assertIn("paper_news_profile", text)
+        # (1.16) the first ask, which starts the agent, is the app's too: agents.start given its kind
+        self.assertEqual(self.host.said[-1], ("summarize", {"what": "write a summary of the user's research interests"}))
         self.assertEqual(self.news.store.get("agent")["channel"], "ch1")
         self.assertEqual(self.request("GET", "state")[1]["interests"]["agent"], "ch1")
         # the agent saves it: then it is asked to pick from the latest day, in a message of its own
@@ -621,6 +625,23 @@ class AgentTest(AppBase):
         self.host.busy = False
         self.news._send_later()
         self.assertTrue(self.host.sent[-1][1].startswith("(Paper news · Tue, Nov 10: pick the papers"))
+
+    def test_a_message_kept_for_later_starts_a_new_agent_as_what_it_is(self):
+        self.set_up_interests()
+        self.agent_call("profile", **PROFILE)
+        self.agent_call("relevant", day="2026-11-10", picks=[])
+        self.host.busy = True
+        self.request("POST", "judge", body={"day": "2026-11-10"})
+        self.assertEqual([m[2] for m in self.news._outbox], ["judge:2026-11-10"])     # kept, to send again
+        self.news._outbox_timer.cancel()
+        self.host.busy = False
+        self.host.agents = {}                                     # its agent gone meanwhile: a new one started with it
+        self.news._send_later()
+        self.assertEqual(len(self.host.started), 2)
+        self.assertTrue(self.host.started[-1][2].startswith("(Paper news · Tue, Nov 10: pick the papers"))
+        # (1.16) agents.start given the kind it was kept with, as agents.send would have been
+        self.assertEqual(self.host.said[-1], ("pick", {"day": "Tue, Nov 10", "count": 3, "categories": "cs.AI, cs.DB"}))
+        self.assertEqual(self.news.store.get("agent")["channel"], "ch2")
 
     def test_a_message_refused_for_another_reason_is_said_not_kept(self):
         self.set_up_interests()
@@ -758,6 +779,13 @@ class ManifestTest(unittest.TestCase):
         props = m.tool("profile").input_schema["properties"]
         self.assertEqual(list(props), list(it.FIELD_NAMES))                     # the summary's fields, as the app's
         self.assertEqual([props[n].get("description") for n in it.FIELD_NAMES], [f[3] for f in it.FIELDS])
+
+    def test_its_messages_are_its_own_work_each_turn_standing_alone(self):
+        # (1.16) never shown to the group's other agents; once a turn is over, its agent keeps the line and its answer
+        m = load(FOLDER)
+        self.assertEqual(m.galaxia, "1.16")
+        self.assertEqual([(x.kind, x.shape, x.by_user, x.shared, x.kept) for x in m.messages],
+                         [("summarize", "notice", False, "none", "line"), ("pick", "notice", False, "none", "line")])
         self.assertTrue(m.capabilities.message_agents)
         self.assertEqual(m.asked.when, "(Paper news · ")
         import re

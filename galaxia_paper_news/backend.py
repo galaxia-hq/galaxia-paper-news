@@ -410,8 +410,8 @@ class PaperNews:
                     said: Optional[dict] = None) -> bool:
         """`text` to its agent -- one started with it, in `instance` (else the first open), if it has none. A terminal
         that can't take it now (agents.send refused): kept, sent again later -- in place of one of the same `key` kept.
-        `said` (1.11): what it is, {kind, fields} of the app's [[messages]] (a new agent's first message says none:
-        agents.start takes no kind). -> whether it went, or waits to."""
+        `said` (1.11): what it is, {kind, fields} of the app's [[messages]] -- a new agent's first message too (1.16:
+        agents.start takes them, as agents.send does). -> whether it went, or waits to."""
         got = self._agent()
         try:
             if got is not None:
@@ -420,7 +420,7 @@ class PaperNews:
             inst = instance or next(iter(self.instances()), None)
             if inst is None:
                 return False                                 # open nowhere: no one to tell
-            ch = inst.agents.start(text, name=AGENT_NAME)
+            ch = inst.agents.start(text, name=AGENT_NAME, **(said or {}))
             self.store.put("agent", {"instance": inst.instance.id, "gatherer": inst.instance.gatherer, "channel": ch})
             self.tell_panels({"news": "agent"})
             return True
