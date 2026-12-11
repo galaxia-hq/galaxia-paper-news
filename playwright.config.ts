@@ -9,7 +9,10 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 const PYTHON = process.env.GALAXIA_PYTHON || "python3";
-const PORT = Number(process.env.GALAXIA_E2E_PORT || 47931);
+// Its default port is below the ports a system hands out itself (Linux's 32768-60999, macOS's and Windows'
+// 49152-65535), where one the platform takes for an app's panel could be it first, and no other app's tests use it
+// (galaxia/testing/README.md, "Browser tests").
+const PORT = Number(process.env.GALAXIA_E2E_PORT || 27930);
 process.env.PAPER_NEWS_ARXIV = path.join(import.meta.dirname, "e2e", "arxiv.json"); // (the platform's, its app's)
 execFileSync(PYTHON, ["-m", "galaxia.testing.e2e_path", "--link", "e2e/galaxia"]);
 
