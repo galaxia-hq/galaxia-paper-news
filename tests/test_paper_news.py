@@ -1,11 +1,14 @@
 """Paper news: each weekday's listing of the user's categories read from arXiv's feed, days missed caught up from its
 catch-up pages, kept, the user notified as a day comes in, and agents reading them with its tools -- its backend run
 against galaxia_app's fake Galaxia (Host, below). arXiv is the test's: its feed and pages made up here, in their real
-shapes."""
+shapes. The days are picked by a job each (Galaxia's apps protocol 1.19: JobsTest); the other tests run it as on a
+Galaxia that runs no jobs (before 1.19): each day sent to its agent."""
 import json
 import os
 import tempfile
+import time
 import unittest
+from unittest import mock
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -137,9 +140,10 @@ class Host:
     did read as the tests read it -- `news` (what setup made), `notices`, `told`, `sent` (to its agents, a started
     one's first message too), `started` (instance, name, first message), `agents` (by instance, the channels attached:
     set to move them) -- and `busy`, an agent's terminal that can't take a message now (agents.send refused Busy), or
-    `refuse`, why every message to an agent is refused (the agent gone, say)."""
+    `refuse`, why every message to an agent is refused (the agent gone, say). `jobs`: its picking as jobs (1.19), its
+    agents then started as the fake starts them (its own, at work till the test ends their turn)."""
 
-    def __init__(self, folder, **given):
+    def __init__(self, folder, jobs=False, **given):
         made = []
         self.fake = FakeGalaxia(lambda galaxia: made.append(setup(galaxia, **given)), folder=FOLDER, data=folder)
         self.news: PaperNews = made[0]
@@ -153,7 +157,9 @@ class Host:
         self.said = []                                           # (1.11) what each message sent is: (kind, fields)
                                                                  # -- a started agent's first message too (1.16)
         d._agents_send = self._send
-        d._agents_start = self._start
+        self.news.jobs = jobs
+        if not jobs:
+            d._agents_start = self._start
 
     def _send(self, inst, args, _):
         if self.busy:
@@ -256,12 +262,14 @@ class ParseTest(unittest.TestCase):
 
 
 class AppBase(unittest.TestCase):
+    jobs = False
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.now = ny(2026, 11, 10, 0, 16)
         self.arxiv = Arxiv({})
-        self.host = Host(tmp.name, fetch=self.arxiv, clock=lambda: self.now, pause=0)
+        self.host = Host(tmp.name, jobs=self.jobs, fetch=self.arxiv, clock=lambda: self.now, pause=0)
         self.addCleanup(self.host.fake.close)
         self.news = self.host.news
         self.addCleanup(self.news.stop)                    # (its program's end, after galaxia.run())
@@ -856,6 +864,90 @@ class OwnAgentTest(AppBase):
         self.assertEqual(self.host.started, [])
         self.assertEqual([c for c, _ in self.host.sent], ["own-1"])
         self.assertEqual(self.news.store.get("agent")["channel"], "own-1")
+
+
+class JobsTest(AppBase):
+    """(Galaxia's apps protocol 1.19) Each day's papers picked by a job: a new agent of the instance's own, started with
+    the summary and the day's papers, closed once its turn is over -- nothing sent to its own agent, which writes the
+    summary as before and is never a job's."""
+
+    jobs = True
+
+    def setUp(self):
+        super().setUp()
+        from galaxia_app import parts
+        patcher = mock.patch.object(parts, "JOB_EVERY", 0.02)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.news.store.put_day("2026-11-10", feed.merged([feed.parse_rss(TUESDAY).papers], ["cs.AI", "cs.DB"]), "rss",
+                               ["cs.AI", "cs.DB"])
+
+    def until(self, test, seconds=5.0):
+        end = time.time() + seconds
+        while not test() and time.time() < end:
+            time.sleep(0.01)
+        return test()
+
+    def started(self, n):
+        d = self.host.fake.platform
+        self.assertTrue(self.until(lambda: len(d.started) >= n), d.started)
+        return d.started[n - 1]
+
+    def end_turn(self, channel):
+        """Its turn over, once the job has seen it at work (a turn over before that is no end: agents.job's guard)."""
+        d = self.host.fake.platform
+
+        def looks():
+            return sum(1 for c, a in list(d.calls) if c == "agents.state" and a.get("channel") == channel)
+        d.set_state(channel, status="running", turn_over=False)
+        seen = looks()
+        self.assertTrue(self.until(lambda: looks() > seen), "the job looked at it at work")
+        d.set_state(channel, status="idle", turn_over=True)
+        self.assertTrue(self.until(lambda: channel in d.agents_closed), "its job's agent closed")
+        self.assertTrue(self.until(lambda: not self.news._jobs_running))
+
+    def as_agent(self, channel, tool, **args):
+        return self.host.call(self.host.open[0], tool, args, Caller(channel=channel))
+
+    def test_the_day_is_picked_by_a_job_its_agent_closed_once_its_turn_is_over(self):
+        self.assertEqual(self.request("POST", "interests", body=INPUTS)[0], 200)
+        own = self.started(1)                                      # its own agent, asked for the summary as before
+        self.assertEqual((own["name"], own["kind"]), ("Paper news", "summarize"))
+        said = self.as_agent(own["channel"], "profile", **PROFILE).content[0]["text"]
+        self.assertIn("Tue, Nov 10's papers are picked next, by a job of the app's own", said)
+        job = self.started(2)
+        self.assertEqual((job["name"], job["kind"]), ("Paper news · picks", "pick"))
+        self.assertEqual(job["fields"], {"day": "Tue, Nov 10", "count": 3, "categories": "cs.AI, cs.DB"})
+        self.assertTrue(job["text"].startswith("(Paper news · Tue, Nov 10: pick the papers related to the user"))
+        got = self.as_agent(job["channel"], "relevant", day="2026-11-10", picks=[
+            {"id": "2611.10001", "score": 3, "why": "A learned index, which they follow."}])
+        self.assertEqual(got.content[0]["text"], "Saved 1 pick for 2026-11-10.")
+        self.end_turn(job["channel"])
+        self.assertIsNotNone(self.news.store.judged("2026-11-10")["done_at"])
+        self.assertEqual(self.host.sent, [])                       # nothing sent to its own agent
+        self.assertEqual(self.news.store.get("agent")["channel"], own["channel"])
+        self.assertEqual(self.news.store.get("job_agents"), [job["channel"]])
+        self.news.store.put("agent", None)
+        self.assertEqual(self.news._agent()[1], own["channel"])   # never taken for the job's
+
+    def test_a_day_whose_job_runs_is_not_asked_again(self):
+        self.request("POST", "interests", body=INPUTS)
+        own = self.started(1)
+        self.as_agent(own["channel"], "profile", **PROFILE)
+        job = self.started(2)
+        self.now += 2 * STALE
+        self.news._ask_again()                                    # (stale, by its clock: still its job's)
+        self.assertTrue(self.news.ask_judge("2026-11-10"))        # (the panel's ask: the running one)
+        time.sleep(0.1)
+        self.assertEqual(len(self.host.fake.platform.started), 2)
+        self.end_turn(job["channel"])
+
+    def test_jobs_where_galaxia_runs_them(self):
+        self.news.jobs = None
+        with mock.patch.object(self.host.fake.galaxia, "has", lambda call: call != "agents.close"):
+            self.assertFalse(self.news._use_jobs())
+        with mock.patch.object(self.host.fake.galaxia, "has", lambda call: True):
+            self.assertTrue(self.news._use_jobs())
 
 
 class ManifestTest(unittest.TestCase):

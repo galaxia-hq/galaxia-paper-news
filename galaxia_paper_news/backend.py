@@ -10,9 +10,13 @@ What the user is interested in, and the agent:
     named "Paper news"; an instance from before with none: started with that first message, agents.start) -- to write
     a structured summary of it (interests.FIELDS), which
     the agent saves with paper_news_profile. The user can edit any field; the fields they wrote are kept as theirs.
-  - Each day that comes in, the agent is sent the summary and the day's papers (titles, abstracts) and saves the ones
-    relevant to the user with paper_news_relevant: each with a score and why. The user is notified of those, and the panel
-    opens on them ("For you"), the whole listing a tab away.
+  - Each day that comes in, its papers are picked by a job (Galaxia's apps protocol 1.19: here.agents.job): a new agent
+    of the instance's own, started with the summary and the day's papers (titles, abstracts), which saves the ones
+    relevant to the user with paper_news_relevant -- each with a score and why -- and is closed once its turn is over,
+    so the picking never waits behind the user's conversation with its agent nor fills that agent's context. One job a
+    day at a time; its agent is never taken for the app's own (the store's "job_agents"). The user is notified of the
+    picks, and the panel opens on them ("For you"), the whole listing a tab away. A Galaxia that serves no agents.close
+    (before 1.19): the day is sent to its agent, as before.
   - The user marks papers relevant or not. Every FEEDBACK_EVERY of their words since the summary was written, the agent
     is asked to write it again from what they told the app, the summary as it is and that feedback.
   - A message the agent's terminal can't take now (busy: a dialog open in it) waits and is sent again (SEND_RETRY);
@@ -86,6 +90,14 @@ ASKS_TAKEN = 2               # asks to pick a day that its agent took up (used a
 ASKS_MAX = 48                # and asks of a day in all, taken up or not (a day of the "picks" schedule's checks)
 SEND_RETRY, SEND_TRIES = 60.0, 30   # a message its agent's terminal couldn't take: tried again this often, this often
 AGENT_NAME = "Paper news"
+JOB_NAME = "Paper news · picks"   # a picking job's agent, as the list shows it
+JOB_TIMEOUT = 1800.0         # seconds a picking job may run before it's closed all the same
+JOBS_KEPT = 100              # the job agents remembered ("job_agents"): never taken for its own agent
+try:                         # (a galaxia_app of before Galaxia's apps protocol 1.19 has no agents.job)
+    from galaxia_app.parts import HereAgentsOwn as _Agents
+    SDK_JOBS = hasattr(_Agents, "job")
+except ImportError:          # pragma: no cover
+    SDK_JOBS = False
 LISTED = ("new", "cross")
 UPDATED = ("replace", "replace-cross")
 WHY_CHARS = 300
@@ -236,6 +248,8 @@ class PaperNews:
         self._outbox_timer: Optional[threading.Timer] = None
         self._stopped = False
         self.status = {"fetching": False, "waiting": None, "error": None, "checked": None}
+        self.jobs: Optional[bool] = None                   # its picking as jobs (None: where Galaxia serves them)
+        self._jobs_running: dict = {}                      # each job running, by its key ("judge:<day>")
 
     def instances(self) -> List[Here]:
         """Its instances open, in every group."""
@@ -422,7 +436,8 @@ class PaperNews:
             except GalaxiaError:
                 continue
             if any("own" in r for r in rows):                       # (1.18) the platform says which are its own
-                own = next((r for r in rows if r.get("own")), None)
+                jobs = set(self.store.get("job_agents") or [])       # (a job's agent is its own too: never this)
+                own = next((r for r in rows if r.get("own") and r["channel"] not in jobs), None)
                 if own is not None:
                     return self._keep_agent(i, str(own["channel"]))
                 continue
@@ -465,6 +480,46 @@ class PaperNews:
         except GalaxiaError as exc:                          # refused (the agent gone, say): said, not sent again
             self._set(error=f"couldn't reach the Paper news agent: {exc}")
             return False
+
+    def _use_jobs(self) -> bool:
+        """Whether its picking runs as jobs (module doc): as `jobs` says (its tests), else where Galaxia serves
+        agents.close and the library has agents.job (Galaxia's apps protocol 1.19)."""
+        if self.jobs is not None:
+            return self.jobs
+        return SDK_JOBS and bool(self.galaxia.has("agents.close"))
+
+    def _job(self, text: str, said: dict, key: str, instance: Optional[Here] = None) -> bool:
+        """`text` run as a job (module doc), in a thread of its own: a new agent of the instance's own started with it,
+        closed once its turn is over. Where Galaxia runs no jobs, sent to its agent (`_tell_agent`). -> whether it
+        started, or one of the same `key` runs already; not where no instance is open."""
+        if not self._use_jobs():
+            return self._tell_agent(text, instance, key=key, said=said)
+        got = self._agent()                                 # (its own found and kept first: never a job's)
+        inst = got[0] if got is not None else instance or next(iter(self.instances()), None)
+        if inst is None:
+            return False                                    # open nowhere: no one to run it
+        with self._state:
+            if key in self._jobs_running:
+                return True
+            t = threading.Thread(target=self._run_job, args=(inst, text, said, key), daemon=True,
+                                 name=f"paper-news-job-{key}")
+            self._jobs_running[key] = t
+        t.start()
+        return True
+
+    def _run_job(self, inst: Here, text: str, said: dict, key: str) -> None:
+        got: dict = {}
+        try:
+            got = inst.agents.job(text, name=JOB_NAME, timeout=JOB_TIMEOUT, **said)
+            self._set(error=None)
+        except GalaxiaError as exc:
+            self._set(error=f"couldn't run the Paper news agent's job: {exc}")
+        finally:
+            with self._state:
+                self._jobs_running.pop(key, None)
+                if got.get("channel") and not self._stopped:
+                    kept = [c for c in self.store.get("job_agents") or [] if c != got["channel"]]
+                    self.store.put("job_agents", (kept + [got["channel"]])[-JOBS_KEPT:])
 
     def _later(self, text: str, key: Optional[str] = None, said: Optional[dict] = None) -> None:
         with self._state:
@@ -536,8 +591,8 @@ class PaperNews:
         if not again:
             self.store.put("asks", {"day": day, "asks": 1, "taken": 0})
         said = {"kind": "pick", "fields": {"day": _said(day), "count": len(papers), "categories": ", ".join(info["categories"])}}
-        return self._tell_agent(it.judge_message(_said(day), day, info["categories"], prof["fields"], papers), instance,
-                                key=f"judge:{day}", said=said)
+        return self._job(it.judge_message(_said(day), day, info["categories"], prof["fields"], papers), said,
+                         f"judge:{day}", instance)
 
     def _ask_again(self) -> None:
         """The newest day's ask to pick, not answered: asked again (module doc) -- STALE after it, its agent idle as long,
@@ -553,8 +608,8 @@ class PaperNews:
         if now - asked < STALE or now - used < STALE:          # asked lately, or its agent still at it
             return
         with self._state:
-            if any(m[2] == f"judge:{day}" for m in self._outbox):
-                return                                          # still waiting for its terminal
+            if any(m[2] == f"judge:{day}" for m in self._outbox) or f"judge:{day}" in self._jobs_running:
+                return                                          # still waiting for its terminal, or its job runs
         a = self.store.get("asks") or {}
         if a.get("day") != day:
             a = {"day": day, "asks": 1, "taken": 0}
@@ -592,7 +647,9 @@ class PaperNews:
         said = "Saved the summary."
         latest = self._latest()
         if latest and not (self.store.judged(latest) or {}).get("done_at") and self.ask_judge(latest):
-            said += f" Next, {_said(latest)}'s papers to pick from: they come in a message of their own."
+            said += (f" {_said(latest)}'s papers are picked next, by a job of the app's own: nothing more for you to "
+                     "do." if self._use_jobs() else
+                     f" Next, {_said(latest)}'s papers to pick from: they come in a message of their own.")
         return ToolResult.text(said)
 
     def relevant_tool(self, args: dict) -> ToolResult:
